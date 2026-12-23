@@ -194,12 +194,7 @@ public abstract class GPUComputeHeadlessTest extends OpenCLHeadlessTest {
                     
                     try {
                         // Create and build program
-                        PointerBuffer strings = stack.mallocPointer(1);
-                        PointerBuffer lengths = stack.mallocPointer(1);
-                        strings.put(0, stack.UTF8(kernelSource));
-                        lengths.put(0, kernelSource.length());
-                        
-                        long program = clCreateProgramWithSource(context, strings, lengths, errcode_ret);
+                        long program = clCreateProgramWithSource(context, kernelSource, errcode_ret);
                         checkCLError(errcode_ret.get(0));
                         
                         try {

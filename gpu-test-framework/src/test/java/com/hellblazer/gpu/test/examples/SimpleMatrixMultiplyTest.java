@@ -184,13 +184,7 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
             checkError(errcode.get(0), "clCreateBuffer C");
             
             // Create and build program
-            var strings = stack.mallocPointer(1);
-            var lengths = stack.mallocPointer(1);
-            var sourceBuffer = stack.UTF8(MATRIX_MULTIPLY_KERNEL);
-            strings.put(0, sourceBuffer);
-            lengths.put(0, MATRIX_MULTIPLY_KERNEL.length());
-            
-            long program = CL10.clCreateProgramWithSource(context, strings, lengths, errcode);
+            long program = CL10.clCreateProgramWithSource(context, MATRIX_MULTIPLY_KERNEL, errcode);
             checkError(errcode.get(0), "clCreateProgramWithSource");
             
             int buildStatus = CL10.clBuildProgram(program, device, "", null, 0);

@@ -107,12 +107,7 @@ class GPUVerificationTest extends CICompatibleGPUTest {
             checkCLError(errcode.get(0));
             
             // Create and build program
-            var strings = stack.mallocPointer(1);
-            var lengths = stack.mallocPointer(1);
-            strings.put(0, stack.UTF8(kernelSource));
-            lengths.put(0, kernelSource.length());
-            
-            var program = clCreateProgramWithSource(context, strings, lengths, errcode);
+            var program = clCreateProgramWithSource(context, kernelSource, errcode);
             checkCLError(errcode.get(0));
             
             checkCLError(clBuildProgram(program, devicePointer, "", null, NULL));

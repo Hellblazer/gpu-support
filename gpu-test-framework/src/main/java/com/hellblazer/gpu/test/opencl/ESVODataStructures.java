@@ -1,6 +1,7 @@
 package com.hellblazer.luciferase.gpu.test.opencl;
 
 import org.lwjgl.BufferUtils;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
@@ -304,20 +305,30 @@ public class ESVODataStructures {
             return results;
         }
         
+        /** The native call that takes a program's source; a test passes its own to see what it is given. */
+        @FunctionalInterface
+        interface ProgramSourceCall {
+            long create(long context, PointerBuffer strings, PointerBuffer lengths, int[] errcode);
+        }
+
+        static long createProgram(long context, String source, int[] errcode, ProgramSourceCall call) {
+            // OpenCL takes the length in bytes, and a String's length counts chars
+            var utf8 = org.lwjgl.system.MemoryUtil.memUTF8(source, false);
+            try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                return call.create(context, stack.pointers(utf8), stack.pointers(utf8.remaining()), errcode);
+            } finally {
+                org.lwjgl.system.MemoryUtil.memFree(utf8);
+            }
+        }
+
         /**
          * Compiles an OpenCL program from source.
          */
         public static long compileProgram(long context, String source) {
             try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
-                var strings = stack.mallocPointer(1);
-                var lengths = stack.mallocPointer(1);
-                var sourceBuffer = stack.UTF8(source);
-                strings.put(0, sourceBuffer);
-                lengths.put(0, source.length());
-                
                 int[] errcode = new int[1];
-                long program = CL10.clCreateProgramWithSource(context, strings, lengths, errcode);
-                
+                long program = createProgram(context, source, errcode, CL10::clCreateProgramWithSource);
+
                 if (errcode[0] != CL10.CL_SUCCESS) {
                     throw new RuntimeException("Failed to create program: " + errcode[0]);
                 }
