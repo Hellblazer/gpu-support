@@ -4,6 +4,7 @@ import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
 import com.hellblazer.luciferase.gpu.test.KernelResourceLoader;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.lwjgl.bgfx.*;
@@ -49,23 +50,18 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         
         // Try to initialize bgfx with Metal backend
         try {
-            BGFXInit init = BGFXInit.create();
-            init.type(BGFX_RENDERER_TYPE_METAL);
-            init.vendorId(BGFX_PCI_ID_NONE);
-            init.resolution(res -> res
-                .width(1)
-                .height(1)
-                .reset(BGFX_RESET_NONE));
-            
-            if (bgfx_init(init)) {
-                metalAvailable = true;
-                log.info("Metal backend initialized successfully via bgfx");
-                bgfx_shutdown();
-            } else {
-                log.warn("Failed to initialize Metal backend");
+            BGFXInit init = metalInit(1);
+            try {
+                if (bgfx_init(init)) {
+                    metalAvailable = true;
+                    log.info("Metal backend initialized successfully via bgfx");
+                    bgfx_shutdown();
+                } else {
+                    log.warn("Failed to initialize Metal backend");
+                }
+            } finally {
+                init.free();
             }
-            
-            init.free();
         } catch (Exception e) {
             log.warn("Metal initialization failed: {}", e.getMessage());
         }
@@ -76,6 +72,34 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         assumeTrue(metalAvailable, "Metal backend not available");
     }
     
+    @Test
+    public void testComputeBuffersGetValidHandles() {
+        withMetalContext(context -> {
+            FloatBuffer data = MemoryUtil.memAllocFloat(1024);
+            BGFXVertexLayout layout = floatLayout();
+            try {
+                for (int i = 0; i < data.capacity(); i++) {
+                    data.put(i, i);
+                }
+                short input = createComputeBuffer(data, layout, BGFX_BUFFER_COMPUTE_READ);
+                short output = createOutputBuffer(data.capacity(), layout);
+                bgfx_destroy_dynamic_vertex_buffer(input);
+                bgfx_destroy_dynamic_vertex_buffer(output);
+            } finally {
+                layout.free();
+                MemoryUtil.memFree(data);
+            }
+        });
+    }
+
+    /**
+     * Meant to show that a Metal compute kernel ({@code vector_add} in {@code metal_vector_add.metal}) adds two
+     * buffers: {@code result[i] = i + 2i}. It cannot run as written, for two reasons.
+     * {@code bgfx_create_shader} takes a binary compiled by bgfx's {@code shaderc} from its own shader
+     * language, and is given Metal source text. And bgfx has no call that reads a compute buffer back, so
+     * {@code result} is never written and the assertions would compare against uninitialised memory.
+     */
+    @Disabled("needs a shaderc binary and a way to read a compute buffer back; see the javadoc")
     @Test
     public void testMetalComputeShader() {
         withMetalContext(context -> {
@@ -97,9 +121,10 @@ public class MetalComputeTest extends CICompatibleGPUTest {
             }
             
             // Create bgfx buffers
-            short bufferA = createComputeBuffer(a, BGFX_BUFFER_COMPUTE_READ);
-            short bufferB = createComputeBuffer(b, BGFX_BUFFER_COMPUTE_READ);
-            short bufferResult = createComputeBuffer(result, BGFX_BUFFER_COMPUTE_WRITE);
+            BGFXVertexLayout layout = floatLayout();
+            short bufferA = createComputeBuffer(a, layout, BGFX_BUFFER_COMPUTE_READ);
+            short bufferB = createComputeBuffer(b, layout, BGFX_BUFFER_COMPUTE_READ);
+            short bufferResult = createOutputBuffer(numElements, layout);
             
             // Compile shader
             short shader = compileMetalComputeShader(shaderSource);
@@ -133,6 +158,7 @@ public class MetalComputeTest extends CICompatibleGPUTest {
             MemoryUtil.memFree(a);
             MemoryUtil.memFree(b);
             MemoryUtil.memFree(result);
+            layout.free();
             bgfx_destroy_program(program);
             bgfx_destroy_dynamic_vertex_buffer(bufferA);
             bgfx_destroy_dynamic_vertex_buffer(bufferB);
@@ -183,15 +209,8 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     // Helper methods
     
     private void withMetalContext(MetalContextConsumer consumer) {
-        BGFXInit init = BGFXInit.create();
+        BGFXInit init = metalInit(1024);
         try {
-            init.type(BGFX_RENDERER_TYPE_METAL);
-            init.vendorId(BGFX_PCI_ID_NONE);
-            init.resolution(res -> res
-                .width(1024)
-                .height(1024)
-                .reset(BGFX_RESET_NONE));
-            
             if (!bgfx_init(init)) {
                 throw new RuntimeException("Failed to initialize bgfx with Metal backend");
             }
@@ -208,29 +227,70 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         }
     }
     
-    private short createComputeBuffer(FloatBuffer data, int flags) {
-        ByteBuffer buffer = MemoryUtil.memAlloc(data.remaining() * 4);
-        buffer.asFloatBuffer().put(data);
-        buffer.flip();
-        
-        BGFXMemory mem = bgfx_make_ref(buffer);
-        short handle = bgfx_create_dynamic_vertex_buffer_mem(mem, null, flags);
-        
+    /** bgfx's defaults for a Metal renderer. The caller frees the struct. */
+    private static BGFXInit metalInit(int size) {
+        BGFXInit init = BGFXInit.calloc();
+        bgfx_init_ctor(init);
+        init.type(BGFX_RENDERER_TYPE_METAL);
+        init.vendorId(BGFX_PCI_ID_NONE);
+        init.resolution(res -> res
+            .width(size)
+            .height(size)
+            .reset(BGFX_RESET_NONE));
+        return init;
+    }
+
+    /** One float per vertex. Needs bgfx initialised; the caller frees the struct. */
+    private static BGFXVertexLayout floatLayout() {
+        BGFXVertexLayout layout = BGFXVertexLayout.calloc();
+        bgfx_vertex_layout_begin(layout, bgfx_get_renderer_type());
+        bgfx_vertex_layout_add(layout, BGFX_ATTRIB_POSITION, 1, BGFX_ATTRIB_TYPE_FLOAT, false, false);
+        bgfx_vertex_layout_end(layout);
+        return layout;
+    }
+
+    /** The floats as bytes. The caller frees them. */
+    static ByteBuffer bytesOf(FloatBuffer data) {
+        ByteBuffer buffer = MemoryUtil.memAlloc(data.remaining() * Float.BYTES);
+        // writing through the view moves neither position nor limit of the byte buffer
+        buffer.asFloatBuffer().put(data.duplicate());
+        return buffer;
+    }
+
+    /** bgfx marks a failed creation with 0xFFFF; 0 is its first handle. */
+    static short requireValid(short handle, String what) {
+        if (handle == BGFX_INVALID_HANDLE) {
+            throw new IllegalStateException("bgfx returned no " + what);
+        }
         return handle;
     }
-    
+
+    private static short createComputeBuffer(FloatBuffer data, BGFXVertexLayout layout, int flags) {
+        ByteBuffer bytes = bytesOf(data);
+        try {
+            // bgfx_copy keeps its own copy, so ours is freed here
+            return requireValid(bgfx_create_dynamic_vertex_buffer_mem(bgfx_copy(bytes), layout, flags),
+                                "vertex buffer");
+        } finally {
+            MemoryUtil.memFree(bytes);
+        }
+    }
+
+    /** A buffer the GPU writes: bgfx takes no initial data for one. */
+    private static short createOutputBuffer(int elements, BGFXVertexLayout layout) {
+        return requireValid(bgfx_create_dynamic_vertex_buffer(elements, layout, BGFX_BUFFER_COMPUTE_WRITE),
+                            "vertex buffer");
+    }
+
     private short compileMetalComputeShader(String source) {
         ByteBuffer shaderCode = MemoryUtil.memUTF8(source);
-        BGFXMemory mem = bgfx_make_ref(shaderCode);
-        
-        short shader = bgfx_create_shader(mem);
-        if (shader == 0) { // BGFX uses 0 for invalid handles
-            throw new RuntimeException("Failed to compile Metal compute shader");
+        try {
+            return requireValid(bgfx_create_shader(bgfx_copy(shaderCode)), "shader");
+        } finally {
+            MemoryUtil.memFree(shaderCode);
         }
-        
-        return shader;
     }
-    
+
     @FunctionalInterface
     private interface MetalContextConsumer {
         void accept(MetalContext context) throws Exception;

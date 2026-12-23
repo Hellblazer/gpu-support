@@ -6,12 +6,18 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryStack;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.lwjgl.opencl.CL10.*;
 
 /**
  * compileProgram on a real device with kernel sources that are longer in UTF-8 bytes than in chars.
- * Skipped where there is no OpenCL; {@link ESVOProgramSourceTest} covers the hand-over everywhere.
+ * Skipped where there is no OpenCL, and also wherever {@code CI}, {@code GITHUB_ACTIONS} or another variable
+ * MockPlatform looks for is set. What is handed to OpenCL is checked everywhere by ProgramSourceTest in the
+ * resource module.
  */
 class ESVOCompileProgramGPUTest extends CICompatibleGPUTest {
 
@@ -35,18 +41,62 @@ class ESVOCompileProgramGPUTest extends CICompatibleGPUTest {
             """);
     }
 
-    private void assertDoubles(String source) {
+    @Test
+    void reportsALargeBuildLogAndReleasesTheProgram() {
+        var broken = ("#warning " + "x".repeat(200) + "\n").repeat(800) + "__kernel void broken( {\n";
+        try (var stack = MemoryStack.stackPush()) {
+            var errcode = stack.mallocInt(1);
+            long context = createContext(stack, firstPlatformAndDevice());
+            int before = referenceCount(stack, context);
+            // a program holds a reference to its context, so the count shows whether one was left behind
+            long program = ESVODataStructures.BufferUtils.compileProgram(context,
+                "__kernel void fine(__global int* v) { v[0] = 1; }\n");
+            assertTrue(referenceCount(stack, context) > before, "a live program is not counted");
+            checkCLError(clReleaseProgram(program));
+
+            var failure = assertThrows(RuntimeException.class,
+                                       () -> ESVODataStructures.BufferUtils.compileProgram(context, broken));
+
+            assertTrue(failure.getMessage().startsWith("Program compilation failed:"), failure.getMessage());
+            assertTrue(failure.getMessage().length() > 64 * 1024, "log of " + failure.getMessage().length());
+            assertFalse(failure.getMessage().contains("\0"), "message holds the terminator");
+            assertEquals(before, referenceCount(stack, context), "the failed program was not released");
+            checkCLError(clReleaseContext(context));
+        }
+    }
+
+    private static int referenceCount(MemoryStack stack, long context) {
+        var count = stack.mallocInt(1);
+        checkCLError(clGetContextInfo(context, CL_CONTEXT_REFERENCE_COUNT, count, null));
+        return count.get(0);
+    }
+
+    private record PlatformAndDevice(long platform, long device) {}
+
+    private PlatformAndDevice firstPlatformAndDevice() {
         var platform = discoverPlatforms().get(0);
         assumeFalse(MockPlatform.isMockPlatform(platform), "no real OpenCL platform");
         var devices = discoverDevices(platform.platformId(), CL_DEVICE_TYPE_ALL);
         assumeFalse(devices.isEmpty(), "no OpenCL device");
-        long device = devices.get(0).deviceId();
+        assertFalse(devices.get(0).name().contains("\0"), "device name holds the terminator");
+        return new PlatformAndDevice(platform.platformId(), devices.get(0).deviceId());
+    }
+
+    private static long createContext(MemoryStack stack, PlatformAndDevice on) {
+        var errcode = stack.mallocInt(1);
+        var properties = stack.pointers(CL_CONTEXT_PLATFORM, on.platform(), 0);
+        long context = clCreateContext(properties, on.device(), null, 0, errcode);
+        checkCLError(errcode.get(0));
+        return context;
+    }
+
+    private void assertDoubles(String source) {
+        var on = firstPlatformAndDevice();
+        long device = on.device();
 
         try (var stack = MemoryStack.stackPush()) {
             var errcode = stack.mallocInt(1);
-            var properties = stack.pointers(CL_CONTEXT_PLATFORM, platform.platformId(), 0);
-            long context = clCreateContext(properties, device, null, 0, errcode);
-            checkCLError(errcode.get(0));
+            long context = createContext(stack, on);
             long queue = clCreateCommandQueue(context, device, 0, errcode);
             checkCLError(errcode.get(0));
 

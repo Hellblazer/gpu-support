@@ -1,5 +1,6 @@
 package com.hellblazer.luciferase.resource.opencl;
 
+import com.hellblazer.luciferase.resource.ProgramSource;
 import com.hellblazer.luciferase.resource.ResourceHandle;
 import com.hellblazer.luciferase.resource.ResourceTracker;
 import org.lwjgl.opencl.CL10;
@@ -44,11 +45,15 @@ public class CLProgramHandle extends ResourceHandle<Long> {
      */
     public static CLProgramHandle createFromSource(long context, String source, 
                                                    List<Long> devices, String buildOptions) {
+        if (source.isEmpty()) {
+            throw new IllegalArgumentException("Program source is empty");
+        }
+        
         try (var stack = MemoryStack.stackPush()) {
             IntBuffer errcode = stack.mallocInt(1);
             
             // Create program from source
-            long program = CL10.clCreateProgramWithSource(context, source, errcode);
+            long program = ProgramSource.createCLProgram(context, source, errcode);
             checkError(errcode.get(0));
             
             if (program == 0) {
@@ -124,41 +129,7 @@ public class CLProgramHandle extends ResourceHandle<Long> {
      * Get build log for a specific device
      */
     public String getBuildLog(long device) {
-        get(); // Ensure not closed
-        
-        try (var stack = MemoryStack.stackPush()) {
-            var sizeBuffer = stack.mallocPointer(1);
-            
-            // Get log size
-            int error = CL10.clGetProgramBuildInfo(
-                get(),
-                device,
-                CL10.CL_PROGRAM_BUILD_LOG,
-                (ByteBuffer) null,
-                sizeBuffer
-            );
-            checkError(error);
-            
-            long logSize = sizeBuffer.get(0);
-            if (logSize == 0) {
-                return "";
-            }
-            
-            // Get actual log
-            var logBuffer = stack.malloc((int) logSize);
-            error = CL10.clGetProgramBuildInfo(
-                get(),
-                device,
-                CL10.CL_PROGRAM_BUILD_LOG,
-                logBuffer,
-                null
-            );
-            checkError(error);
-            
-            byte[] bytes = new byte[logBuffer.remaining() - 1]; // Exclude null terminator
-            logBuffer.get(bytes);
-            return new String(bytes, StandardCharsets.UTF_8);
-        }
+        return CLBuildLog.read(get(), device); // get() throws if closed
     }
     
     /**
@@ -218,7 +189,8 @@ public class CLProgramHandle extends ResourceHandle<Long> {
         }
         
         try (var stack = MemoryStack.stackPush()) {
-            var numKernels = stack.mallocInt(1);
+            // a size_t, so pointer-sized
+            var numKernels = stack.mallocPointer(1);
             
             // Get number of kernels
             int error = CL10.clGetProgramInfo(

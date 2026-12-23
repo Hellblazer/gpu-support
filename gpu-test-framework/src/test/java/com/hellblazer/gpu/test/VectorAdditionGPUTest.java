@@ -2,22 +2,45 @@ package com.hellblazer.luciferase.gpu.test;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.lwjgl.opencl.CL10.CL_DEVICE_TYPE_ALL;
 
 /**
- * Runs {@link GPUComputeHeadlessTest#testGPUVectorAddition}, which builds a program and no other test
- * calls. Skipped where there is no OpenCL.
+ * {@link GPUComputeHeadlessTest#testGPUVectorAddition} on a real device. Skipped where there is no OpenCL,
+ * and also wherever {@code CI}, {@code GITHUB_ACTIONS} or another variable {@link MockPlatform} looks for is
+ * set.
  */
 class VectorAdditionGPUTest extends CICompatibleGPUTest {
 
+    /** A smoke test: the kernel is ASCII, so this passed before the source length was counted in bytes too. */
     @Test
     void vectorAdditionRunsOnTheDevice() {
+        var platform = realPlatform();
+
+        testGPUVectorAddition(platform, device(platform));
+    }
+
+    @Test
+    void reportsAKernelThatDoesNotBuildAndHasALargeLog() {
+        var broken = ("#warning " + "x".repeat(200) + "\n").repeat(800) + "__kernel void broken( {\n";
+        var device = device(realPlatform());
+
+        var failure = assertThrows(RuntimeException.class, () -> testGPUVectorAddition(device, broken));
+
+        assertEquals("OpenCL error: CL_BUILD_PROGRAM_FAILURE (0xFFFFFFF5)", failure.getMessage());
+    }
+
+    private long realPlatform() {
         var platform = discoverPlatforms().get(0);
         assumeFalse(MockPlatform.isMockPlatform(platform), "no real OpenCL platform");
-        var devices = discoverDevices(platform.platformId(), CL_DEVICE_TYPE_ALL);
-        assumeFalse(devices.isEmpty(), "no OpenCL device");
+        return platform.platformId();
+    }
 
-        testGPUVectorAddition(platform.platformId(), devices.get(0).deviceId());
+    private long device(long platform) {
+        var devices = discoverDevices(platform, CL_DEVICE_TYPE_ALL);
+        assumeFalse(devices.isEmpty(), "no OpenCL device");
+        return devices.get(0).deviceId();
     }
 }

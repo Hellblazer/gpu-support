@@ -1,5 +1,6 @@
 package com.hellblazer.luciferase.gpu.test.opengl;
 
+import com.hellblazer.luciferase.resource.ProgramSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.lwjgl.glfw.GLFW;
@@ -186,7 +187,7 @@ public abstract class GLComputeHeadlessTest {
         int shader = glCreateShader(GL_COMPUTE_SHADER);
         allocatedShaders.add(shader);
         
-        glShaderSource(shader, source);
+        ProgramSource.setGLShaderSource(shader, source);
         glCompileShader(shader);
         
         // Check compilation
@@ -354,7 +355,7 @@ public abstract class GLComputeHeadlessTest {
             if (stream == null) {
                 throw new RuntimeException("Shader not found: " + resourcePath);
             }
-            return new String(stream.readAllBytes());
+            return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) {
             throw new RuntimeException("Failed to load shader: " + resourcePath, e);
         }

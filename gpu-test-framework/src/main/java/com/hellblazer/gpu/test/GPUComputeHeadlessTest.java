@@ -1,5 +1,7 @@
 package com.hellblazer.luciferase.gpu.test;
 
+import com.hellblazer.luciferase.resource.ProgramSource;
+import com.hellblazer.luciferase.resource.opencl.CLBuildLog;
 import org.lwjgl.system.MemoryStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -162,10 +164,13 @@ public abstract class GPUComputeHeadlessTest extends OpenCLHeadlessTest {
      * @param deviceId the GPU device to use
      */
     protected void testGPUVectorAddition(long platformId, long deviceId) {
+        testGPUVectorAddition(deviceId, KernelResourceLoader.loadKernel("kernels/vector_add.cl"));
+    }
+
+    /** The same with a given source, so that a test can hand it one that does not build. */
+    void testGPUVectorAddition(long deviceId, String kernelSource) {
         log.debug("Testing GPU vector addition on device {}", deviceId);
-        
-        var kernelSource = KernelResourceLoader.loadKernel("kernels/vector_add.cl");
-        
+
         testMemoryAllocation(() -> {
             try (MemoryStack stack = stackPush()) {
                 // Test data
@@ -194,21 +199,13 @@ public abstract class GPUComputeHeadlessTest extends OpenCLHeadlessTest {
                     
                     try {
                         // Create and build program
-                        long program = clCreateProgramWithSource(context, kernelSource, errcode_ret);
+                        long program = ProgramSource.createCLProgram(context, kernelSource, errcode_ret);
                         checkCLError(errcode_ret.get(0));
                         
                         try {
                             int buildResult = clBuildProgram(program, devices, "", null, NULL);
                             if (buildResult != CL_SUCCESS) {
-                                // Get build log for debugging
-                                PointerBuffer logSize = stack.mallocPointer(1);
-                                clGetProgramBuildInfo(program, deviceId, CL_PROGRAM_BUILD_LOG, (ByteBuffer)null, logSize);
-                                
-                                if (logSize.get(0) > 0) {
-                                    ByteBuffer buildLog = stack.malloc((int)logSize.get(0));
-                                    clGetProgramBuildInfo(program, deviceId, CL_PROGRAM_BUILD_LOG, buildLog, null);
-                                    log.warn("Kernel build failed: {}", memUTF8(buildLog, (int)logSize.get(0) - 1));
-                                }
+                                log.warn("Kernel build failed: {}", CLBuildLog.read(program, deviceId));
                                 checkCLError(buildResult);
                             }
                             

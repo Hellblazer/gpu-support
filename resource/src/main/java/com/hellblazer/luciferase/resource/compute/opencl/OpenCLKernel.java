@@ -1,8 +1,10 @@
 package com.hellblazer.luciferase.resource.compute.opencl;
 
+import com.hellblazer.luciferase.resource.ProgramSource;
 import com.hellblazer.luciferase.resource.compute.ComputeKernel;
 import com.hellblazer.luciferase.resource.compute.GPUBackend;
 import com.hellblazer.luciferase.resource.compute.GPUBuffer;
+import com.hellblazer.luciferase.resource.opencl.CLBuildLog;
 import org.lwjgl.PointerBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -113,10 +115,15 @@ public class OpenCLKernel implements ComputeKernel {
     private void compileInternal(String source, String entryPoint, String buildOptions)
             throws KernelCompilationException {
 
+        var succeeded = false;
         try (var stack = stackPush()) {
+            if (source.isEmpty()) {
+                throw new IllegalArgumentException("Kernel source is empty");
+            }
+
             // Create program from source
             var errcode = stack.mallocInt(1);
-            program = clCreateProgramWithSource(context, source, errcode);
+            program = ProgramSource.createCLProgram(context, source, errcode);
             checkCLError(errcode.get(0), "Failed to create OpenCL program");
 
             // Prepare build options (null and empty are treated as no options)
@@ -127,23 +134,10 @@ public class OpenCLKernel implements ComputeKernel {
             devices.put(0, device);
             var buildStatus = clBuildProgram(program, devices, options, null, NULL);
             if (buildStatus != CL_SUCCESS) {
-                // Get build log
-                var logSize = stack.mallocPointer(1);
-                clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, (PointerBuffer) null, logSize);
-
-                if (logSize.get(0) > 0) {
-                    var logBuffer = stack.malloc((int) logSize.get(0));
-                    clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, logBuffer, null);
-
-                    var buildLog = memUTF8(logBuffer);
-                    throw new KernelCompilationException(
-                            "OpenCL kernel compilation failed:\n" + buildLog
-                    );
-                } else {
-                    throw new KernelCompilationException(
-                            "OpenCL kernel compilation failed (no build log available)"
-                    );
-                }
+                var buildLog = CLBuildLog.read(program, device);
+                throw new KernelCompilationException(buildLog.isEmpty()
+                        ? "OpenCL kernel compilation failed (no build log available)"
+                        : "OpenCL kernel compilation failed:\n" + buildLog);
             }
 
             // Create kernel
@@ -151,15 +145,20 @@ public class OpenCLKernel implements ComputeKernel {
             checkCLError(errcode.get(0), "Failed to create OpenCL kernel: " + entryPoint);
 
             compiled.set(true);
+            succeeded = true;
             log.debug("Compiled OpenCL kernel: {} (entry point: {}, options: {})",
                     name, entryPoint, buildOptions != null ? buildOptions : "(none)");
 
         } catch (Exception e) {
-            cleanup();
             if (e instanceof KernelCompilationException kce) {
                 throw kce;
             }
             throw new KernelCompilationException("OpenCL kernel compilation failed: " + name, e);
+        } finally {
+            // also on an Error, which the catch above does not see
+            if (!succeeded) {
+                cleanup();
+            }
         }
     }
 
