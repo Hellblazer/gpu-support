@@ -35,6 +35,12 @@ class ComputeServiceTest {
         System.out.println("OpenCL available: " + openCLAvailable);
     }
 
+    /** Where OpenCL is present the device must have done the work: the CPU fallback computes the same values. */
+    private void assertRanWhereItShould() {
+        assertEquals(openCLAvailable ? GPUBackend.OPENCL : GPUBackend.CPU_FALLBACK, compute.lastBackend(),
+                     "what computed the result");
+    }
+
     @BeforeEach
     void setUp() {
         ComputeService.testReset();
@@ -74,6 +80,7 @@ class ComputeServiceTest {
         float[] b = {5.0f, 6.0f, 7.0f, 8.0f};
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertArrayEquals(new float[]{6.0f, 8.0f, 10.0f, 12.0f}, result, 0.0001f);
     }
@@ -93,6 +100,7 @@ class ComputeServiceTest {
         }
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         // Every element should equal size
         for (int i = 0; i < size; i++) {
@@ -122,6 +130,7 @@ class ComputeServiceTest {
         float[] y = {10.0f, 20.0f, 30.0f, 40.0f};
 
         float[] result = compute.saxpy(alpha, x, y);
+        assertRanWhereItShould();
 
         // result[i] = 2.0 * x[i] + y[i]
         assertArrayEquals(new float[]{12.0f, 24.0f, 36.0f, 48.0f}, result, 0.0001f);
@@ -147,6 +156,7 @@ class ComputeServiceTest {
 
         // Then compute t * diff + a
         float[] result = compute.saxpy(t, diff, a);
+        assertRanWhereItShould();
 
         // At t=0.5, result should be midpoint
         assertArrayEquals(new float[]{5.0f, 10.0f, 15.0f}, result, 0.0001f);
@@ -162,6 +172,7 @@ class ComputeServiceTest {
         float[] data = {1.0f, 2.0f, 3.0f, 4.0f};
 
         float[] result = compute.scale(data, 2.5f);
+        assertRanWhereItShould();
 
         assertArrayEquals(new float[]{2.5f, 5.0f, 7.5f, 10.0f}, result, 0.0001f);
     }
@@ -175,6 +186,7 @@ class ComputeServiceTest {
         float maxVal = compute.max(data);
 
         float[] normalized = compute.scale(data, 1.0f / maxVal);
+        assertRanWhereItShould();
 
         assertEquals(1.0f, compute.max(normalized), 0.0001f);
     }
@@ -285,6 +297,7 @@ class ComputeServiceTest {
         long gpuStart = System.nanoTime();
         float[] gpuResult = compute.vectorAdd(a, b);
         long gpuTime = System.nanoTime() - gpuStart;
+        assertRanWhereItShould();
 
         // Time CPU
         long cpuStart = System.nanoTime();
@@ -305,25 +318,32 @@ class ComputeServiceTest {
 
     // ========== CPU Fallback Tests ==========
 
+    /** A service with no GPU, whatever this host has. */
+    private static ComputeService withoutGpu() {
+        return new ComputeService(GPUBackend.CPU_FALLBACK, () -> false, name -> "");
+    }
+
     @Test
     void testCPUFallback_VectorAdd() {
-        // Force CPU by resetting and checking behavior
-        // This works even without GPU
+        var cpu = withoutGpu();
         float[] a = {1.0f, 2.0f, 3.0f};
         float[] b = {4.0f, 5.0f, 6.0f};
 
-        float[] result = compute.vectorAdd(a, b);
+        float[] result = cpu.vectorAdd(a, b);
 
         assertArrayEquals(new float[]{5.0f, 7.0f, 9.0f}, result, 0.0001f);
+        assertEquals(GPUBackend.CPU_FALLBACK, cpu.lastBackend());
     }
 
     @Test
     void testCPUFallback_Saxpy() {
+        var cpu = withoutGpu();
         float[] x = {1.0f, 2.0f, 3.0f};
         float[] y = {10.0f, 20.0f, 30.0f};
 
-        float[] result = compute.saxpy(2.0f, x, y);
+        float[] result = cpu.saxpy(2.0f, x, y);
 
         assertArrayEquals(new float[]{12.0f, 24.0f, 36.0f}, result, 0.0001f);
+        assertEquals(GPUBackend.CPU_FALLBACK, cpu.lastBackend());
     }
 }
