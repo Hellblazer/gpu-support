@@ -337,6 +337,16 @@ public class ESVODataStructures {
          * @throws RuntimeException with the build log if the source does not build
          */
         public static long compileProgram(long context, String source) {
+            return compileProgram(context, source, CLBuildLog::read);
+        }
+
+        /** How a failed build's log is read; a test passes its own. */
+        @FunctionalInterface
+        interface BuildLogReader {
+            String read(long program, long device);
+        }
+
+        static long compileProgram(long context, String source, BuildLogReader buildLog) {
             if (source.isEmpty()) {
                 throw new IllegalArgumentException("Program source is empty");
             }
@@ -354,7 +364,7 @@ public class ESVODataStructures {
                 if (buildResult != CL10.CL_SUCCESS) {
                     String errorLog;
                     try {
-                        errorLog = CLBuildLog.read(program, device);
+                        errorLog = buildLog.read(program, device);
                     } finally {
                         CL10.clReleaseProgram(program);
                     }

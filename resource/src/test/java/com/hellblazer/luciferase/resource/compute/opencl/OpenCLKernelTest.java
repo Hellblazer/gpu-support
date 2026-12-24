@@ -350,4 +350,41 @@ class OpenCLKernelTest {
         assertThrows(IllegalStateException.class,
                 kernel::finish);
     }
+
+    // --- Release Tests ---
+
+    private static final class SimulatedError extends Error {
+    }
+
+    @Test
+    void testProgramReleasedWhenReadingTheBuildLogThrowsAnError() {
+        assumeTrue(openCLAvailable, "OpenCL not available");
+
+        var error = new SimulatedError();
+        var whileLive = new int[1];
+        var context = new long[1];
+        try (var kernel = OpenCLKernel.create("broken", (program, device) -> {
+            whileLive[0] = referenceCount(context[0]);
+            throw error;
+        })) {
+            context[0] = OpenCLContext.getInstance().getContext();
+            int before = referenceCount(context[0]);
+
+            var thrown = assertThrows(SimulatedError.class,
+                                      () -> kernel.compile("__kernel void broken( {", "broken"));
+
+            assertSame(error, thrown);
+            assertTrue(whileLive[0] > before, "a live program does not count, so this shows nothing");
+            assertEquals(before, referenceCount(context[0]), "program not released");
+        }
+    }
+
+    private static int referenceCount(long context) {
+        try (var stack = MemoryStack.stackPush()) {
+            var count = stack.mallocInt(1);
+            assertEquals(CL10.CL_SUCCESS,
+                         CL10.clGetContextInfo(context, CL10.CL_CONTEXT_REFERENCE_COUNT, count, null));
+            return count.get(0);
+        }
+    }
 }

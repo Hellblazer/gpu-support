@@ -8,6 +8,7 @@ import org.lwjgl.system.MemoryStack;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -39,6 +40,28 @@ class ESVOCompileProgramGPUTest extends CICompatibleGPUTest {
             __kernel void twice(__global int* v) { v[get_global_id(0)] *= 2; }
             // done: \u2211 \u2192 \u2264 \ud835\udd4f
             """);
+    }
+
+    @Test
+    void releasesTheProgramWhenReadingTheBuildLogThrows() {
+        try (var stack = MemoryStack.stackPush()) {
+            long context = createContext(stack, firstPlatformAndDevice());
+            int before = referenceCount(stack, context);
+            var whileLive = new int[1];
+            var refused = new IllegalStateException("thrown by the test");
+
+            var thrown = assertThrows(IllegalStateException.class,
+                () -> ESVODataStructures.BufferUtils.compileProgram(context, "__kernel void broken( {",
+                    (program, device) -> {
+                        whileLive[0] = referenceCount(stack, context);
+                        throw refused;
+                    }));
+
+            assertSame(refused, thrown);
+            assertTrue(whileLive[0] > before, "a live program is not counted");
+            assertEquals(before, referenceCount(stack, context), "the failed program was not released");
+            checkCLError(clReleaseContext(context));
+        }
     }
 
     @Test

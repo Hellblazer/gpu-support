@@ -61,6 +61,10 @@ public class OpenCLKernel implements ComputeKernel {
      * @throws IllegalStateException if OpenCL is not available
      */
     public static OpenCLKernel create(String name) {
+        return create(name, CLBuildLog::read);
+    }
+
+    static OpenCLKernel create(String name, BuildLogReader buildLogReader) {
         var ctx = OpenCLContext.getInstance();
         if (!ctx.isInitialized()) {
             ctx.acquire();
@@ -70,11 +74,21 @@ public class OpenCLKernel implements ComputeKernel {
                 name,
                 ctx.getContext(),
                 ctx.getCommandQueue(),
-                ctx.getDevice()
+                ctx.getDevice(),
+                buildLogReader
         );
     }
 
-    private OpenCLKernel(String name, long context, long commandQueue, long device) {
+    /** How a failed build's log is read; a test passes its own. */
+    @FunctionalInterface
+    interface BuildLogReader {
+        String read(long program, long device);
+    }
+
+    private final BuildLogReader buildLogReader;
+
+    private OpenCLKernel(String name, long context, long commandQueue, long device, BuildLogReader buildLogReader) {
+        this.buildLogReader = buildLogReader;
         this.name = name;
         this.context = context;
         this.commandQueue = commandQueue;
@@ -134,7 +148,7 @@ public class OpenCLKernel implements ComputeKernel {
             devices.put(0, device);
             var buildStatus = clBuildProgram(program, devices, options, null, NULL);
             if (buildStatus != CL_SUCCESS) {
-                var buildLog = CLBuildLog.read(program, device);
+                var buildLog = buildLogReader.read(program, device);
                 throw new KernelCompilationException(buildLog.isEmpty()
                         ? "OpenCL kernel compilation failed (no build log available)"
                         : "OpenCL kernel compilation failed:\n" + buildLog);
