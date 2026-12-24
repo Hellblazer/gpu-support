@@ -205,42 +205,23 @@ public class CLProgramHandle extends ResourceHandle<Long> {
                 return new ArrayList<>();
             }
             
-            // Get kernel names size
-            var sizeBuffer = stack.mallocPointer(1);
-            error = CL10.clGetProgramInfo(
-                get(),
-                CL12.CL_PROGRAM_KERNEL_NAMES,
-                (ByteBuffer) null,
-                sizeBuffer
-            );
-            checkError(error);
-            
-            // Get kernel names
-            var namesBuffer = stack.malloc((int) sizeBuffer.get(0));
-            error = CL10.clGetProgramInfo(
-                get(),
-                CL12.CL_PROGRAM_KERNEL_NAMES,
-                namesBuffer,
-                null
-            );
-            checkError(error);
-            
-            // Parse semicolon-separated names
-            byte[] bytes = new byte[namesBuffer.remaining() - 1];
-            namesBuffer.get(bytes);
-            String names = new String(bytes, StandardCharsets.UTF_8);
-            
-            var kernelNames = new ArrayList<String>();
-            if (!names.isEmpty()) {
-                for (String name : names.split(";")) {
-                    kernelNames.add(name.trim());
-                }
-            }
-            
-            return kernelNames;
+            return kernelNames((value, sizeReturn) -> CL10.clGetProgramInfo(get(), CL12.CL_PROGRAM_KERNEL_NAMES,
+                                                                            value, sizeReturn));
         }
     }
-    
+
+    /** The names are one NUL-terminated, semicolon-separated string with no size limit, like a build log. */
+    static List<String> kernelNames(CLBuildLog.Query query) {
+        var names = CLBuildLog.read(query);
+        var kernelNames = new ArrayList<String>();
+        if (!names.isEmpty()) {
+            for (String name : names.split(";")) {
+                kernelNames.add(name.trim());
+            }
+        }
+        return kernelNames;
+    }
+
     /**
      * Get program binary size for a device
      */

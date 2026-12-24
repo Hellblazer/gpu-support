@@ -11,7 +11,7 @@ import java.util.function.IntFunction;
 
 /**
  * Reads the build log of an OpenCL program, into the native heap: a log has no size limit and the LWJGL stack
- * does.
+ * does. CLProgramHandle reads its kernel names, the same kind of string, through the package-private form.
  */
 public final class CLBuildLog {
 
