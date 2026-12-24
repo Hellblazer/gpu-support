@@ -333,9 +333,13 @@ public class ESVODataStructures {
          * Compiles an OpenCL program from source, for the first device of the context only: a program compiled
          * for a context with several devices has no binary for the others.
          *
+         * @throws IllegalArgumentException if the source is empty
          * @throws RuntimeException with the build log if the source does not build
          */
         public static long compileProgram(long context, String source) {
+            if (source.isEmpty()) {
+                throw new IllegalArgumentException("Program source is empty");
+            }
             long device = firstDevice((value, size) -> CL10.clGetContextInfo(context, CL10.CL_CONTEXT_DEVICES,
                                                                             value, size));
             try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {

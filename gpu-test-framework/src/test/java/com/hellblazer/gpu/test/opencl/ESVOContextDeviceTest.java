@@ -6,7 +6,7 @@ import org.lwjgl.opencl.CL10;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** How compileProgram picks the device it builds for. Needs no OpenCL device. */
+/** What compileProgram does with its source and its context's devices. Needs no OpenCL device. */
 class ESVOContextDeviceTest {
 
     @Test
@@ -36,5 +36,10 @@ class ESVOContextDeviceTest {
             }
             return CL10.CL_SUCCESS;
         };
+    }
+
+    @Test
+    void refusesAnEmptySource() {
+        assertThrows(IllegalArgumentException.class, () -> ESVODataStructures.BufferUtils.compileProgram(0L, ""));
     }
 }
