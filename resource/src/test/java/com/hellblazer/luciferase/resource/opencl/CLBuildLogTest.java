@@ -29,16 +29,38 @@ class CLBuildLogTest {
         assertEquals("error", CLBuildLog.read(holding("error\0")));
     }
 
+    /** A log of one byte is only the terminator: nothing to allocate or read. */
     @Test
     void isEmptyWhenThereIsNoLog() {
-        assertEquals("", CLBuildLog.read(holding("\0")));
-        assertEquals("", CLBuildLog.read(holding("")));
+        IntFunction<ByteBuffer> noAllocation = size -> {
+            throw new AssertionError("allocated " + size + " bytes for an empty log");
+        };
+        for (var stored : new String[] { "\0", "" }) {
+            assertEquals("", CLBuildLog.read(holding(stored), noAllocation, MemoryUtil::memFree));
+        }
     }
 
     @Test
-    void failsWhenOpenCLRefusesTheQuery() {
-        assertThrows(RuntimeException.class,
-                     () -> CLBuildLog.read((value, sizeReturn) -> CL10.CL_INVALID_DEVICE));
+    void failsWhenOpenCLRefusesTheSizeQuery() {
+        var failure = assertThrows(RuntimeException.class, () -> CLBuildLog.read((value, sizeReturn) -> {
+            if (sizeReturn != null) {
+                sizeReturn.put(0, 0);
+            }
+            return CL10.CL_INVALID_DEVICE;
+        }));
+        assertEquals("OpenCL error: " + CL10.CL_INVALID_DEVICE, failure.getMessage());
+    }
+
+    @Test
+    void failsWhenOpenCLRefusesTheLogQuery() {
+        var failure = assertThrows(RuntimeException.class, () -> CLBuildLog.read((value, sizeReturn) -> {
+            if (value == null) {
+                sizeReturn.put(0, 6);
+                return CL10.CL_SUCCESS;
+            }
+            return CL10.CL_INVALID_PROGRAM;
+        }));
+        assertEquals("OpenCL error: " + CL10.CL_INVALID_PROGRAM, failure.getMessage());
     }
 
     @Test
@@ -54,13 +76,14 @@ class CLBuildLogTest {
         };
 
         assertEquals("error", CLBuildLog.read(holding("error\0"), allocate, free));
-        assertThrows(RuntimeException.class, () -> CLBuildLog.read((value, sizeReturn) -> {
+        var failure = assertThrows(RuntimeException.class, () -> CLBuildLog.read((value, sizeReturn) -> {
             if (sizeReturn != null) {
                 sizeReturn.put(0, 6);
                 return CL10.CL_SUCCESS;
             }
             return CL10.CL_INVALID_DEVICE;
         }, allocate, free));
+        assertEquals("OpenCL error: " + CL10.CL_INVALID_DEVICE, failure.getMessage());
 
         assertEquals(0, live.get(), "buffers not freed");
     }

@@ -45,6 +45,8 @@ class BuildLogGPUTest {
             var failure = assertThrows(KernelCompilationException.class,
                                        () -> kernel.compile(brokenWithALargeLog(), "broken"));
 
+            assertTrue(failure.getMessage().startsWith("OpenCL kernel compilation failed:\n"),
+                       failure.getMessage().lines().findFirst().orElse(""));
             assertTrue(failure.getMessage().length() > LARGE, "log of " + failure.getMessage().length());
             assertFalse(failure.getMessage().contains("\0"), "message holds the terminator");
         }
@@ -68,7 +70,8 @@ class BuildLogGPUTest {
         try (var kernel = OpenCLKernel.create("empty")) {
             var failure = assertThrows(KernelCompilationException.class, () -> kernel.compile("", "main"));
 
-            assertInstanceOf(IllegalArgumentException.class, failure.getCause());
+            var cause = assertInstanceOf(IllegalArgumentException.class, failure.getCause());
+            assertEquals("Kernel source is empty", cause.getMessage());
         }
     }
 

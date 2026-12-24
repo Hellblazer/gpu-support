@@ -38,7 +38,8 @@ class MetalComputeHelpersTest {
 
     @Test
     void theInvalidHandleIsRefused() {
-        assertThrows(IllegalStateException.class,
-                     () -> MetalComputeTest.requireValid(BGFX.BGFX_INVALID_HANDLE, "buffer"));
+        var failure = assertThrows(IllegalStateException.class,
+                                   () -> MetalComputeTest.requireValid(BGFX.BGFX_INVALID_HANDLE, "buffer"));
+        assertEquals("bgfx returned no buffer", failure.getMessage());
     }
 }
