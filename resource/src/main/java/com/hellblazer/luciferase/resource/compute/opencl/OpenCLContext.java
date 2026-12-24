@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static org.lwjgl.opencl.CL10.*;
 import static org.lwjgl.system.MemoryStack.stackPush;
@@ -54,8 +55,18 @@ public class OpenCLContext {
     private volatile boolean initialized = false;
     private volatile boolean outOfOrderSupported = false;
 
+    /** What initialisation opens. */
+    record Handles(long device, long context, long commandQueue, boolean outOfOrder) {}
+
+    private final Supplier<Handles> opener;
+
     private OpenCLContext() {
-        // Private constructor for singleton
+        this(OpenCLContext::openDevice);
+    }
+
+    /** A test passes its own opener, one that can fail without there being a device. */
+    OpenCLContext(Supplier<Handles> opener) {
+        this.opener = opener;
     }
 
     /**
@@ -78,14 +89,18 @@ public class OpenCLContext {
      * Acquire the OpenCL context (increment reference count).
      * Initializes OpenCL on first acquisition.
      *
+     * <p>An acquire whose initialization fails is not counted, so there is nothing to release, and the next
+     * acquire tries again.
+     *
      * @throws RuntimeException if OpenCL initialization fails
      */
     public void acquire() {
         synchronized (LOCK) {
-            if (refCount.incrementAndGet() == 1) {
+            if (refCount.get() == 0) {
                 // First acquire - initialize OpenCL
                 initialize();
             }
+            refCount.incrementAndGet();
         }
     }
 
@@ -234,6 +249,24 @@ public class OpenCLContext {
         // handles initialization automatically when we call clGetPlatformIDs,
         // and this approach is used by the existing gpu-test-framework tests.
 
+        try {
+            var handles = opener.get();
+            device = handles.device();
+            context = handles.context();
+            commandQueue = handles.commandQueue();
+            outOfOrderSupported = handles.outOfOrder();
+
+            initialized = true;
+            log.info("OpenCL context initialized successfully (refCount=1)");
+
+        } catch (Exception e) {
+            log.error("OpenCL initialization exception", e);
+            cleanup();
+            throw new RuntimeException("Failed to initialize OpenCL", e);
+        }
+    }
+
+    private static Handles openDevice() {
         try (var stack = stackPush()) {
             // Get platform count first
             var numPlatforms = stack.mallocInt(1);
@@ -270,11 +303,11 @@ public class OpenCLContext {
                 clGetDeviceIDs(platform, CL_DEVICE_TYPE_CPU, devices, (int[]) null);
             }
 
-            device = devices.get(0);
+            var device = devices.get(0);
 
             // Create context
             var error = stack.mallocInt(1);
-            context = clCreateContext(null, device, null, 0L, error);
+            var context = clCreateContext(null, device, null, 0L, error);
 
             if (error.get(0) != CL_SUCCESS) {
                 throw new RuntimeException("Failed to create OpenCL context: " + error.get(0));
@@ -282,8 +315,9 @@ public class OpenCLContext {
 
             // Create command queue with out-of-order execution if supported
             // Try with out-of-order flag first (better performance on Apple GPUs)
-            commandQueue = clCreateCommandQueue(context, device,
+            var commandQueue = clCreateCommandQueue(context, device,
                     CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE, error);
+            var outOfOrder = false;
 
             if (error.get(0) != CL_SUCCESS) {
                 // Out-of-order execution not supported, try without flags
@@ -293,20 +327,14 @@ public class OpenCLContext {
                 if (error.get(0) != CL_SUCCESS) {
                     throw new RuntimeException("Failed to create OpenCL command queue: " + error.get(0));
                 }
-                outOfOrderSupported = false;
+                outOfOrder = false;
                 log.info("OpenCL command queue created without out-of-order execution");
             } else {
-                outOfOrderSupported = true;
+                outOfOrder = true;
                 log.info("OpenCL command queue created with out-of-order execution enabled");
             }
 
-            initialized = true;
-            log.info("OpenCL context initialized successfully (refCount=1)");
-
-        } catch (Exception e) {
-            log.error("OpenCL initialization exception", e);
-            cleanup();
-            throw new RuntimeException("Failed to initialize OpenCL", e);
+            return new Handles(device, context, commandQueue, outOfOrder);
         }
     }
 
