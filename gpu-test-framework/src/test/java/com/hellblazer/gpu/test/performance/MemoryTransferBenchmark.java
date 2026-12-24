@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -106,7 +107,7 @@ public class MemoryTransferBenchmark {
     @Test
     @DisplayName("Benchmark CPU to GPU memory transfer")
     void benchmarkHostToDevice() {
-        Assumptions.assumeTrue(gpuAvailable, "GPU not available");
+        assumeDevice(gpuAvailable, "GPU not available");
         
         log.info("Starting Host-to-Device memory transfer benchmarks");
         
@@ -186,7 +187,7 @@ public class MemoryTransferBenchmark {
     @Test
     @DisplayName("Benchmark GPU to CPU memory transfer")
     void benchmarkDeviceToHost() {
-        Assumptions.assumeTrue(gpuAvailable, "GPU not available");
+        assumeDevice(gpuAvailable, "GPU not available");
         
         log.info("Starting Device-to-Host memory transfer benchmarks");
         
@@ -261,7 +262,7 @@ public class MemoryTransferBenchmark {
     @Test
     @DisplayName("Benchmark pinned memory transfers")
     void benchmarkPinnedMemory() {
-        Assumptions.assumeTrue(gpuAvailable, "GPU not available");
+        assumeDevice(gpuAvailable, "GPU not available");
         
         log.info("Starting pinned memory transfer benchmarks");
         
@@ -359,7 +360,7 @@ public class MemoryTransferBenchmark {
     @Test
     @DisplayName("Analyze memory transfer overhead for workloads")
     void analyzeTransferOverhead() {
-        Assumptions.assumeTrue(gpuAvailable, "GPU not available");
+        assumeDevice(gpuAvailable, "GPU not available");
         
         log.info("\n========== TRANSFER OVERHEAD ANALYSIS ==========");
         

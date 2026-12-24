@@ -1,5 +1,6 @@
 package com.hellblazer.luciferase.resource.compute;
 
+import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,8 +17,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Stress and edge case tests for ComputeService.
@@ -44,6 +45,7 @@ class ComputeServiceStressTest {
 
     /** Where OpenCL is present the device must have done the work: the CPU fallback computes the same values. */
     private void assertRanWhereItShould() {
+        DeviceRequirement.require(openCLAvailable, "OpenCL not available");
         assertEquals(openCLAvailable ? GPUBackend.OPENCL : GPUBackend.CPU_FALLBACK, compute.lastBackend(),
                      "what computed the result");
     }
@@ -207,7 +209,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testVectorAdd_LargeArray_PowerOf2() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 1 << 20; // 1 million elements
         float[] a = new float[size];
@@ -230,7 +232,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testSaxpy_LargeArray() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 500_000;
         float[] x = new float[size];
@@ -325,7 +327,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testConcurrentOperations() throws InterruptedException {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int threadCount = 4;
         int opsPerThread = 10;
@@ -373,7 +375,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testRepeatedOperations_NoMemoryLeak() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Run many operations to check for memory leaks
         int iterations = 100;
@@ -395,7 +397,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testCustomOperation_ResourceCleanup() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         String source = """
             __kernel void add(__global const float* a,

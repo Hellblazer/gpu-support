@@ -9,11 +9,11 @@ import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.lwjgl.opencl.CL11.*;
 import static org.lwjgl.system.MemoryStack.*;
 import static org.lwjgl.system.MemoryUtil.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Self-contained test to validate headless operation capability on the current platform.
@@ -137,7 +137,7 @@ class HeadlessPlatformValidationTest extends CICompatibleGPUTest {
         try (MemoryStack stack = stackPush()) {
             IntBuffer pi = stack.mallocInt(1);
             int result = clGetPlatformIDs(null, pi);
-            assumeTrue(result != CL_PLATFORM_NOT_FOUND_KHR && (result != CL_SUCCESS || pi.get(0) > 0),
+            assumeDevice(result != CL_PLATFORM_NOT_FOUND_KHR && (result != CL_SUCCESS || pi.get(0) > 0),
                        "no OpenCL platform");
             checkCLErrorLocal(result);
             System.out.printf("  ✅ OpenCL platforms available: %d%n", pi.get(0));
@@ -146,7 +146,7 @@ class HeadlessPlatformValidationTest extends CICompatibleGPUTest {
             checkCLErrorLocal(clGetPlatformIDs(platforms, (IntBuffer) null));
 
             result = clGetDeviceIDs(platforms.get(0), CL_DEVICE_TYPE_ALL, null, pi);
-            assumeTrue(result != CL_DEVICE_NOT_FOUND, "no OpenCL device");
+            assumeDevice(result != CL_DEVICE_NOT_FOUND, "no OpenCL device");
             checkCLErrorLocal(result);
             assertTrue(pi.get(0) > 0, "a platform that reports no device and no error");
             System.out.printf("  ✅ Total OpenCL devices: %d%n", pi.get(0));

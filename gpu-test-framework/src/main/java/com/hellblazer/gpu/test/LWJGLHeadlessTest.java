@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
+
 /**
  * Abstract base class for all LWJGL headless tests with resource management.
  * Provides platform detection, native library management, resource tracking, and graceful failure handling.
@@ -45,7 +47,7 @@ public abstract class LWJGLHeadlessTest implements AutoCloseable {
         } catch (Throwable t) {
             var message = "Native library initialization failed: " + t.getMessage();
             log.debug(message);
-            org.junit.jupiter.api.Assumptions.assumeTrue(false, message);
+            assumeDevice(false, message);
         }
     }
     

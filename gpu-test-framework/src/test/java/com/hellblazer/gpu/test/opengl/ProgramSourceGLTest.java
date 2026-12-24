@@ -12,11 +12,11 @@ import org.lwjgl.system.Platform;
 
 import java.util.stream.IntStream;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.opengl.GL20.*;
 
@@ -39,7 +39,7 @@ class ProgramSourceGLTest {
     /** An assumption per test, so that a host without a context reports each as skipped. */
     @BeforeEach
     void requireContext() {
-        assumeTrue(unavailable == null, unavailable);
+        assumeDevice(unavailable == null, unavailable);
     }
 
     /** @return why there is no context, or null when there is one */

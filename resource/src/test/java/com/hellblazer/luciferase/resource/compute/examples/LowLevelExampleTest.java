@@ -13,8 +13,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** That {@link LowLevelExample} runs, as it would in a JVM of its own. */
 class LowLevelExampleTest {
@@ -42,7 +42,7 @@ class LowLevelExampleTest {
     void itComputesOnTheDevice() throws Exception {
         try (var stack = MemoryStack.stackPush()) {
             var platforms = stack.mallocInt(1);
-            assumeTrue(CL10.clGetPlatformIDs((PointerBuffer) null, platforms) == CL10.CL_SUCCESS
+            assumeDevice(CL10.clGetPlatformIDs((PointerBuffer) null, platforms) == CL10.CL_SUCCESS
                        && platforms.get(0) > 0, "OpenCL not available");
         }
 

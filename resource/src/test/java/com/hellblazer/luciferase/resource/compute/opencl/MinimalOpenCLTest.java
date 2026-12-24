@@ -7,8 +7,8 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Minimal test to verify OpenCL platform detection works.
@@ -57,7 +57,7 @@ class MinimalOpenCLTest {
 
     @Test
     void testContextUsesADeviceOfTheDetectedPlatform() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var ctx = OpenCLContext.getInstance();
         ctx.acquire();
@@ -86,7 +86,7 @@ class MinimalOpenCLTest {
     @Test
     void testOpenCLContextBuffer() {
         System.out.println("Testing OpenCLContext buffer creation");
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try {
             System.out.println("Acquiring OpenCLContext...");
@@ -113,7 +113,7 @@ class MinimalOpenCLTest {
     @Test
     void testOpenCLBufferCreate() {
         System.out.println("Testing OpenCLBuffer.create()");
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try {
             System.out.println("Calling OpenCLBuffer.create(256, READ_WRITE)...");

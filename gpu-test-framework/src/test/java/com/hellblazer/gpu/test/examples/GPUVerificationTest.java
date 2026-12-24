@@ -13,12 +13,12 @@ import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.lwjgl.opencl.CL10.*;
 import static org.lwjgl.opencl.CL11.*;
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.system.MemoryUtil.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Verification tests to prove the GPU framework is actually doing real GPU compute work.
@@ -30,7 +30,7 @@ class GPUVerificationTest extends CICompatibleGPUTest {
     @BeforeEach
     void skipIfNoGPU() {
         // Skip these tests if no GPU is available
-        assumeTrue(isOpenCLAvailable(), "GPU verification tests require actual GPU hardware");
+        assumeDevice(isOpenCLAvailable(), "GPU verification tests require actual GPU hardware");
     }
     
     @Test

@@ -4,6 +4,7 @@ import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
 import com.hellblazer.luciferase.gpu.test.KernelResourceLoader;
 import com.hellblazer.luciferase.gpu.test.support.TestSupportMatrix;
 import com.hellblazer.luciferase.resource.ProgramSource;
+import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
@@ -18,8 +19,8 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.Random;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Simple example demonstrating matrix multiplication on GPU vs CPU.
@@ -43,6 +44,8 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
     void setup() {
         supportMatrix = new TestSupportMatrix();
         gpuAvailable = checkIfGPUSupported();
+        // without the switch both tests go on, on the CPU alone
+        DeviceRequirement.require(gpuAvailable, "no GPU support");
         
         log.info("Test environment: GPU available = {}", gpuAvailable);
     }
@@ -144,7 +147,7 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
             // OpenCL without a GPU (a CPU runtime) is a skip, not a failure
             var numDevices = stack.ints(0);
             CL10.clGetDeviceIDs(platform, CL10.CL_DEVICE_TYPE_GPU, null, numDevices);
-            assumeTrue(numDevices.get(0) > 0, "no GPU on the first OpenCL platform");
+            assumeDevice(numDevices.get(0) > 0, "no GPU on the first OpenCL platform");
             
             var devices = stack.mallocPointer(1);
             CL10.clGetDeviceIDs(platform, CL10.CL_DEVICE_TYPE_GPU, devices, (IntBuffer)null);

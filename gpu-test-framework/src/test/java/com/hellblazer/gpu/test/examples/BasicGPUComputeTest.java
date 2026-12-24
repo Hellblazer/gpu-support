@@ -1,18 +1,15 @@
 package com.hellblazer.luciferase.gpu.test.examples;
 
 import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
-import com.hellblazer.luciferase.gpu.test.MockPlatform;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.List;
-
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.lwjgl.opencl.CL11.CL_DEVICE_TYPE_ALL;
 import static org.lwjgl.opencl.CL11.CL_DEVICE_TYPE_GPU;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  * Example test class demonstrating the GPU testing framework.
@@ -37,7 +34,7 @@ class BasicGPUComputeTest extends CICompatibleGPUTest {
     void testDeviceDiscovery() {
         var platform = realPlatforms().get(0).platformId();
         var all = discoverDevices(platform, CL_DEVICE_TYPE_ALL);
-        assumeFalse(all.isEmpty(), "no OpenCL device");
+        assumeDevice(!all.isEmpty(), "no OpenCL device");
 
         for (var device : all) {
             assertNotEquals(0L, device.deviceId());
@@ -57,15 +54,9 @@ class BasicGPUComputeTest extends CICompatibleGPUTest {
     void testGPUVectorAddition() {
         var platform = realPlatforms().get(0).platformId();
         var gpus = discoverDevices(platform, CL_DEVICE_TYPE_GPU);
-        assumeFalse(gpus.isEmpty(), "no OpenCL GPU");
+        assumeDevice(!gpus.isEmpty(), "no OpenCL GPU");
 
         testGPUVectorAddition(platform, gpus.get(0).deviceId());
-    }
-
-    private List<PlatformInfo> realPlatforms() {
-        var platforms = discoverPlatforms();
-        assumeFalse(MockPlatform.isMockPlatform(platforms.get(0)), "no real OpenCL platform");
-        return platforms;
     }
 
     @Test

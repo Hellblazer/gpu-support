@@ -9,8 +9,8 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit tests for OpenCLKernel.
@@ -76,7 +76,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCreateKernel() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("testKernel")) {
             assertNotNull(kernel);
@@ -91,7 +91,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCompileKernel() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd")) {
             assertFalse(kernel.isCompiled());
@@ -104,7 +104,7 @@ class OpenCLKernelTest {
 
     @Test
     void testDoubleCompileThrows() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd")) {
             assertDoesNotThrow(() -> kernel.compile(VECTOR_ADD_KERNEL, "vectorAdd"));
@@ -116,7 +116,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCompileInvalidSourceThrows() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("invalid")) {
             var invalidSource = "__kernel void foo() { invalid_function(); }";
@@ -128,7 +128,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCompileWrongEntryPointThrows() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd")) {
             // Compile with wrong entry point name
@@ -141,7 +141,7 @@ class OpenCLKernelTest {
 
     @Test
     void testSetBufferArg() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd");
              var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY)) {
@@ -155,7 +155,7 @@ class OpenCLKernelTest {
 
     @Test
     void testSetScalarArgs() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("scale")) {
             kernel.compile(SCALE_KERNEL, "scale");
@@ -167,7 +167,7 @@ class OpenCLKernelTest {
 
     @Test
     void testSetArgBeforeCompileThrows() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("test");
              var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY)) {
@@ -185,7 +185,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecuteVectorAdd() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 64;
         var a = new float[size];
@@ -225,7 +225,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecuteScale() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 64;
         var data = new float[size];
@@ -261,7 +261,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecuteBeforeCompileThrows() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("test")) {
             assertThrows(ComputeKernel.KernelExecutionException.class,
@@ -271,7 +271,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecute2D() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd");
              var bufferA = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY);
@@ -293,7 +293,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecute3D() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd");
              var bufferA = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY);
@@ -317,7 +317,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCloseMarksInvalid() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var kernel = OpenCLKernel.create("test");
         assertTrue(kernel.isValid());
@@ -328,7 +328,7 @@ class OpenCLKernelTest {
 
     @Test
     void testDoubleCloseIsSafe() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var kernel = OpenCLKernel.create("test");
         kernel.close();
@@ -338,7 +338,7 @@ class OpenCLKernelTest {
 
     @Test
     void testOperationsAfterCloseThrow() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var kernel = OpenCLKernel.create("test");
         kernel.close();
@@ -358,7 +358,7 @@ class OpenCLKernelTest {
 
     @Test
     void testProgramReleasedWhenReadingTheBuildLogThrowsAnError() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var error = new SimulatedError();
         var whileLive = new int[1];

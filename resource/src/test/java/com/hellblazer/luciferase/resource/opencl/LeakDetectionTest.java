@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 
@@ -97,7 +98,7 @@ class LeakDetectionTest {
 
     @BeforeEach
     void setUp() {
-        Assumptions.assumeTrue(openCLAvailable, "OpenCL required for leak detection tests");
+        assumeDevice(openCLAvailable, "OpenCL required for leak detection tests");
     }
 
     /**

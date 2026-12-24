@@ -9,10 +9,10 @@ import org.lwjgl.system.MemoryStack;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** The releases against a real driver: that they succeed, over and over, and leave the JVM standing. */
 @DisabledIfEnvironmentVariable(named = "CI", matches = "true", disabledReason = "OpenCL not available in CI")
@@ -30,7 +30,7 @@ class OpenCLContextReleaseDeviceTest {
         } catch (Exception | LinkageError e) {
             available = false;
         }
-        assumeTrue(available, "OpenCL not available");
+        assumeDevice(available, "OpenCL not available");
     }
 
     /** The device's driver, except that no queue can be had. */

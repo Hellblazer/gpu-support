@@ -10,8 +10,8 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Integration tests for Phase 2 OpenCL components.
@@ -115,7 +115,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testFullVectorAddWorkflow() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 1024;
         var a = new float[size];
@@ -157,7 +157,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testFullSAXPYWorkflow() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 2048;
         float alpha = 2.5f;
@@ -202,7 +202,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testOpenCLContextAcquireRelease() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var ctx = OpenCLContext.getInstance();
 
@@ -228,7 +228,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testBackendSelectorSelectsOpenCL() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var backend = BackendSelector.getOptimalBackend();
         assertNotNull(backend);
@@ -245,7 +245,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testLargeVectorAdd() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 65536; // 64K elements
         var a = new float[size];
@@ -288,7 +288,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testMultipleKernelExecutions() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 256;
         var data = new float[size];
@@ -353,7 +353,7 @@ class ComputeIntegrationTest {
 
     @Test
     void test2DExecution() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int width = 64;
         int height = 64;
@@ -399,7 +399,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testResourcesReleasedOnClose() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Create and immediately close resources
         var kernel = OpenCLKernel.create("test");
@@ -419,7 +419,7 @@ class ComputeIntegrationTest {
 
     @Test
     void testTryWithResourcesCleanup() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         OpenCLBuffer buffer;
         OpenCLKernel kernel;
