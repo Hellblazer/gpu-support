@@ -138,8 +138,9 @@ public class OpenCLContext {
      *
      * <p>The last release closes nothing: there is one context and one queue for the life of the process,
      * and every later acquire uses them again, so acquiring and releasing repeatedly opens nothing new.
-     * Kernels and buffers hold these handles without acquiring, so closing them here would pull them out
-     * from under their users.
+     * Kernels and buffers keep the raw handles and hold no reference of their own ({@code create()}
+     * acquires only if the context is not yet initialised, and never releases), so the count does not say
+     * whether the queue is in use, and closing here could pull the handles out from under their users.
      */
     public void release() {
         synchronized (LOCK) {
@@ -226,13 +227,15 @@ public class OpenCLContext {
      * Reset context state for testing. DOES NOT release OpenCL resources.
      *
      * <p><b>WARNING</b>: This method is for TESTING ONLY. It resets internal state
-     * without releasing OpenCL resources, which kernels and buffers made earlier may still be using.
+     * without releasing OpenCL resources: kernels and buffers keep the raw handles and hold no reference
+     * of their own ({@code create()} acquires only if the context is not yet initialised, and never
+     * releases), so the count does not say whether the queue is in use.
      * For true isolation, use separate JVM forks.
      *
      * <p>After calling this method:
      * <ul>
      *   <li>getInstance() returns a new instance</li>
-     *   <li>The old context and queue are never released, one of each per reset</li>
+     *   <li>The old context and queue are never released, one pair per reset that follows an initialisation</li>
      *   <li>Next acquire() will initialize a fresh context</li>
      * </ul>
      */

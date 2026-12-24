@@ -8,6 +8,7 @@ import com.hellblazer.luciferase.gpu.test.support.TestSupportMatrix;
 import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -100,6 +101,21 @@ public class AutoBackendSelectionIT extends CICompatibleGPUTest {
     @Test
     @DisplayName("Execute compute workload on auto-selected backend")
     void testAutoBackendCompute() {
+        computeOnSelectedBackend();
+    }
+
+    /** A wall-clock bound, so not part of the default run: {@code -Dgpu.test.excludedGroups=none} includes it. */
+    @Test
+    @Tag("performance")
+    @DisplayName("The auto-selected backend finishes in under 100 ms, the kernel's build and the copies included")
+    void testAutoBackendComputeTime() {
+        var msTime = computeOnSelectedBackend();
+
+        assertTrue(msTime < 100, "GPU computation should complete in < 100ms, took " + msTime);
+    }
+
+    /** Adds two vectors on the selected backend, checks the result, and returns how long the backend took in ms. */
+    private float computeOnSelectedBackend() {
         assumeDevice(selectedBackend != GPUBackend.MOCK, "no GPU backend");
         log.info("Executing compute workload on {}", selectedBackend.getName());
         
@@ -123,10 +139,7 @@ public class AutoBackendSelectionIT extends CICompatibleGPUTest {
         
         log.info("Compute completed in {} ms on {}", String.format("%.3f", msTime), selectedBackend.getName());
         log.info("Throughput: {} operations/sec", String.format("%.0f", (dataSize / msTime) * 1000));
-        
-        // Performance expectation: the kernel's build and the copies included
-        assertTrue(msTime < 100, 
-            "GPU computation should complete in < 100ms for " + dataSize + " elements, took " + msTime);
+        return msTime;
     }
     
     @Test

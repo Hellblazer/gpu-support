@@ -252,6 +252,7 @@
                         <include>**/*IT.java</include>
                         <include>**/*IntegrationTest.java</include>
                     </includes>
+                    <excludedGroups>${gpu.test.excludedGroups}</excludedGroups>
                     <argLine>-Xmx512m -Xms256m --add-modules jdk.incubator.vector -Djava.awt.headless=true ${gpu.test.jvmFlags}</argLine>
                 </configuration>
                 <executions>

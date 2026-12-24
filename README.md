@@ -358,6 +358,9 @@ Without the switch, a test that finds no device is skipped, and some compute on 
 context (a display) and, on macOS, Metal. Tests for another platform are still skipped. The CI variables have
 to be unset because the device test classes are disabled by annotation when `CI=true`.
 
+Wall-clock bounds are tagged `performance` and left out of both runs above; `-Dgpu.test.excludedGroups=none`
+includes them.
+
 A test of your own gets the same behaviour from
 `com.hellblazer.luciferase.resource.testing.DeviceRequirement`, or by extending `CICompatibleGPUTest`.
 
