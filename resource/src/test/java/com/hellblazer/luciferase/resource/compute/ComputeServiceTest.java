@@ -10,6 +10,7 @@ import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Tests for ComputeService high-level API.
@@ -66,7 +67,7 @@ class ComputeServiceTest {
 
     @Test
     void testVectorAdd_Simple() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: Add two vectors
         float[] a = {1.0f, 2.0f, 3.0f, 4.0f};
@@ -79,7 +80,7 @@ class ComputeServiceTest {
 
     @Test
     void testVectorAdd_LargeArray() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: Large array addition
         int size = 100_000;
@@ -112,7 +113,7 @@ class ComputeServiceTest {
 
     @Test
     void testSaxpy_Simple() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: SAXPY - Single-precision A*X Plus Y
         // result = 2.0 * x + y
@@ -128,7 +129,7 @@ class ComputeServiceTest {
 
     @Test
     void testSaxpy_LinearCombination() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: Linear interpolation using SAXPY
         // lerp(a, b, t) = (1-t)*a + t*b = a + t*(b-a)
@@ -155,7 +156,7 @@ class ComputeServiceTest {
 
     @Test
     void testScale_Simple() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: Scale a vector
         float[] data = {1.0f, 2.0f, 3.0f, 4.0f};
@@ -167,7 +168,7 @@ class ComputeServiceTest {
 
     @Test
     void testScale_Normalize() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: Normalize by dividing by max
         float[] data = {2.0f, 4.0f, 8.0f, 10.0f};
@@ -201,7 +202,7 @@ class ComputeServiceTest {
 
     @Test
     void testCustomOperation() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: Custom kernel for element-wise multiply
         String source = """
@@ -233,7 +234,7 @@ class ComputeServiceTest {
 
     @Test
     void testCustomOperation_WithConstants() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Example: Apply threshold
         String source = """
@@ -266,7 +267,7 @@ class ComputeServiceTest {
 
     @Test
     void testPerformanceComparison() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         int size = 1_000_000;
         float[] a = new float[size];
