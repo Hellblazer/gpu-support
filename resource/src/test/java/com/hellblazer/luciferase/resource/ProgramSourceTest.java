@@ -1,6 +1,7 @@
 package com.hellblazer.luciferase.resource;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryUtil;
 
@@ -60,17 +61,39 @@ class ProgramSourceTest {
     void freesItsBufferWhenTheCallFails() {
         var heap = new PoisonedHeap();
 
-        assertThrows(IllegalStateException.class,
-                     () -> ProgramSource.createCLProgram(7L, "int x;", IntBuffer.allocate(1),
-                                                         (context, strings, lengths, errcode) -> {
-                                                             throw new IllegalStateException("refused");
-                                                         }, heap.heap()));
-        assertThrows(IllegalStateException.class,
-                     () -> ProgramSource.setGLShaderSource(7, "int x;", (shader, strings, lengths) -> {
-                         throw new IllegalStateException("refused");
-                     }, heap.heap()));
+        assertRefused(() -> ProgramSource.createCLProgram(7L, "int x;", IntBuffer.allocate(1),
+                                                          (context, strings, lengths, errcode) -> {
+                                                              throw new IllegalStateException("refused");
+                                                          }, heap.heap()));
+        assertRefused(() -> ProgramSource.setGLShaderSource(7, "int x;", (shader, strings, lengths) -> {
+            throw new IllegalStateException("refused");
+        }, heap.heap()));
 
         assertEquals(0, heap.live.get(), "buffers not freed");
+    }
+
+    /** Apple's OpenCL stops at a NUL whatever length it is given: the build succeeds and the kernel is missing. */
+    @Test
+    void refusesASourceWithANulCharacter() {
+        var heap = new PoisonedHeap();
+        var source = "int x;\0int y;";
+
+        var cl = assertThrows(IllegalArgumentException.class,
+                              () -> ProgramSource.createCLProgram(7L, source, IntBuffer.allocate(1),
+                                                                  (context, strings, lengths, errcode) -> 42L,
+                                                                  heap.heap()));
+        var gl = assertThrows(IllegalArgumentException.class,
+                              () -> ProgramSource.setGLShaderSource(7, source, (shader, strings, lengths) -> {},
+                                                                    heap.heap()));
+
+        var message = "Program source has a NUL character at index 6, where a driver would stop reading";
+        assertEquals(message, cl.getMessage());
+        assertEquals(message, gl.getMessage());
+        assertEquals(0, heap.live.get(), "buffers not freed");
+    }
+
+    private static void assertRefused(Executable call) {
+        assertEquals("refused", assertThrows(IllegalStateException.class, call).getMessage());
     }
 
     private static void assertHandsOver(String source) {

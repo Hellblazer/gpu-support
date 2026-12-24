@@ -17,6 +17,9 @@ import java.util.function.IntFunction;
  * APIs take the length in bytes, and OpenCL reads a source of length 0 as NUL-terminated. A lone surrogate
  * becomes {@code ?}; LWJGL's own encoder, behind its {@code CharSequence} forms, writes invalid UTF-8 for one,
  * can swallow the character after it, and throws on a trailing one.
+ *
+ * <p>A source with a NUL character is refused with an {@link IllegalArgumentException}: Apple's OpenCL stops
+ * reading there whatever length it is given, and builds what came before.
  */
 public final class ProgramSource {
 
@@ -71,6 +74,11 @@ public final class ProgramSource {
     }
 
     private static ByteBuffer encode(String source, Heap heap) {
+        int nul = source.indexOf('\0');
+        if (nul >= 0) {
+            throw new IllegalArgumentException("Program source has a NUL character at index " + nul
+            + ", where a driver would stop reading");
+        }
         var bytes = source.getBytes(StandardCharsets.UTF_8);
         var utf8 = heap.allocate().apply(bytes.length + 1);
         utf8.put(bytes).put((byte) 0).flip();

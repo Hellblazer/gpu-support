@@ -198,7 +198,12 @@ public class ShaderResource extends ResourceHandle<Integer> implements OpenGLRes
             }
             
             // Set source and compile
-            ProgramSource.setGLShaderSource(shaderId, source);
+            try {
+                ProgramSource.setGLShaderSource(shaderId, source);
+            } catch (RuntimeException e) {
+                glDeleteShader(shaderId);
+                throw e;
+            }
             glCompileShader(shaderId);
             
             // Check compilation status
