@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -84,6 +85,51 @@ class ComputeServiceFallbackTest {
             assertNotNull(warning.getThrowableProxy(), "no exception with: " + warning);
             assertEquals(IllegalStateException.class.getName(), warning.getThrowableProxy().getClassName());
         }
+    }
+
+    /** The one warning per operation is per kind of failure: a new kind is not hidden behind an old one. */
+    @Test
+    void aNewCauseIsWarnedToo() {
+        var causes = new ArrayDeque<RuntimeException>(List.of(new IllegalStateException("first"),
+                                                              new IllegalStateException("same kind"),
+                                                              new UnsupportedOperationException("another"),
+                                                              new UnsupportedOperationException("again")));
+        var service = new ComputeService(GPUBackend.OPENCL, () -> true, name -> {
+            throw causes.remove();
+        });
+
+        for (int i = 0; i < 4; i++) {
+            service.vectorAdd(A, B);
+        }
+
+        assertEquals(List.of(IllegalStateException.class.getName(), UnsupportedOperationException.class.getName()),
+                     warnings().stream().map(w -> w.getThrowableProxy().getClassName()).toList());
+    }
+
+    // ========== A service with no GPU, whatever this host has ==========
+
+    private static ComputeService withoutGpu() {
+        return new ComputeService(GPUBackend.CPU_FALLBACK, () -> false, name -> "");
+    }
+
+    @Test
+    void testCPUFallback_VectorAdd() {
+        var cpu = withoutGpu();
+
+        float[] result = cpu.vectorAdd(new float[] { 1.0f, 2.0f, 3.0f }, new float[] { 4.0f, 5.0f, 6.0f });
+
+        assertArrayEquals(new float[] { 5.0f, 7.0f, 9.0f }, result, 0.0001f);
+        assertEquals(GPUBackend.CPU_FALLBACK, cpu.lastBackend());
+    }
+
+    @Test
+    void testCPUFallback_Saxpy() {
+        var cpu = withoutGpu();
+
+        float[] result = cpu.saxpy(2.0f, new float[] { 1.0f, 2.0f, 3.0f }, new float[] { 10.0f, 20.0f, 30.0f });
+
+        assertArrayEquals(new float[] { 12.0f, 24.0f, 36.0f }, result, 0.0001f);
+        assertEquals(GPUBackend.CPU_FALLBACK, cpu.lastBackend());
     }
 
     /** OpenCL has no zero-length buffer: trying would fail, and use up the one warning. */

@@ -6,6 +6,8 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.lwjgl.opencl.CL10.*;
@@ -81,6 +83,7 @@ public class OpenCLContext {
     }
 
     private final Driver driver;
+    private final Set<String> failuresLogged = new HashSet<>(); // guarded by LOCK
 
     private OpenCLContext() {
         this(new LwjglDriver());
@@ -117,7 +120,7 @@ public class OpenCLContext {
      * <p>An acquire whose initialization fails is not counted, so there is nothing to release, and the next
      * acquire tries again. Whatever the failed attempt had opened is released before it throws.
      *
-     * @throws DisabledException if a system property disables OpenCL
+     * @throws DisabledException if a system property disables OpenCL before it has been initialized
      * @throws RuntimeException  if OpenCL initialization fails
      */
     public void acquire() {
@@ -140,12 +143,12 @@ public class OpenCLContext {
      */
     public void release() {
         synchronized (LOCK) {
-            int count = refCount.decrementAndGet();
-            if (count < 0) {
+            // tested before the decrement: getRefCount() takes no lock and must not see -1
+            if (refCount.get() == 0) {
                 log.warn("OpenCL context released more times than acquired!");
-                refCount.set(0);
                 return;
             }
+            int count = refCount.decrementAndGet();
 
             if (count == 0) {
                 log.debug("OpenCL context reference count reached 0 - context remains active until JVM shutdown");
@@ -270,7 +273,12 @@ public class OpenCLContext {
             log.info("OpenCL context initialized successfully (refCount=1)");
 
         } catch (Exception e) {
-            log.error("OpenCL initialization exception", e);
+            // every later acquire tries again: one error per cause, and the cause travels in the exception each time
+            if (failuresLogged.add(e.toString())) {
+                log.error("OpenCL initialization failed; the same failure again is logged at debug", e);
+            } else {
+                log.debug("OpenCL initialization failed again", e);
+            }
             throw new RuntimeException("Failed to initialize OpenCL", e);
         }
     }

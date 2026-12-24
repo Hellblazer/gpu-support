@@ -54,6 +54,47 @@ public class OpenCLBuffer implements GPUBuffer {
         }
     }
 
+    /** The OpenCL calls that making, filling and closing a buffer take. A test passes its own. */
+    interface Driver {
+        long create(int flags, long sizeBytes);
+
+        /** Blocking write from the start of the buffer; throws if OpenCL refuses it. */
+        void write(long buffer, ByteBuffer data);
+
+        /** @return the OpenCL error code */
+        int release(long buffer);
+    }
+
+    private static final Driver LWJGL = new Driver() {
+        @Override
+        public long create(int flags, long sizeBytes) {
+            var ctx = OpenCLContext.getInstance();
+            if (!ctx.isInitialized()) {
+                ctx.acquire();
+            }
+            try (var stack = MemoryStack.stackPush()) {
+                var errcode = stack.mallocInt(1);
+                long buffer = clCreateBuffer(ctx.getContext(), flags, sizeBytes, errcode);
+                checkError(errcode.get(0), "clCreateBuffer");
+                return buffer;
+            }
+        }
+
+        @Override
+        public void write(long buffer, ByteBuffer data) {
+            int error = clEnqueueWriteBuffer(OpenCLContext.getInstance().getCommandQueue(), buffer,
+                                             true, // blocking
+                                             0, data, null, null);
+            checkError(error, "clEnqueueWriteBuffer");
+        }
+
+        @Override
+        public int release(long buffer) {
+            return clReleaseMemObject(buffer);
+        }
+    };
+
+    private final Driver driver;
     private final long buffer;
     private final int sizeInFloats;
     private final int sizeInBytes;
@@ -69,33 +110,21 @@ public class OpenCLBuffer implements GPUBuffer {
      * @throws IllegalStateException if OpenCL is not available
      */
     public static OpenCLBuffer create(int sizeInFloats, BufferAccess access) {
-        var ctx = OpenCLContext.getInstance();
-        if (!ctx.isInitialized()) {
-            ctx.acquire();
+        return create(sizeInFloats, access, LWJGL);
+    }
+
+    private static OpenCLBuffer create(int sizeInFloats, BufferAccess access, Driver driver) {
+        long sizeBytes = (long) sizeInFloats * Float.BYTES;
+        long buffer = driver.create(access.getFlag(), sizeBytes);
+
+        if (buffer == 0) {
+            throw new IllegalStateException("Failed to create OpenCL buffer - null handle returned");
         }
 
-        try (var stack = MemoryStack.stackPush()) {
-            var errcode = stack.mallocInt(1);
-            long sizeBytes = (long) sizeInFloats * Float.BYTES;
+        log.debug("Created OpenCL buffer: handle={}, size={} floats ({} bytes), access={}",
+                buffer, sizeInFloats, sizeBytes, access);
 
-            long buffer = clCreateBuffer(
-                    ctx.getContext(),
-                    access.getFlag(),
-                    sizeBytes,
-                    errcode
-            );
-
-            checkError(errcode.get(0), "clCreateBuffer");
-
-            if (buffer == 0) {
-                throw new IllegalStateException("Failed to create OpenCL buffer - null handle returned");
-            }
-
-            log.debug("Created OpenCL buffer: handle={}, size={} floats ({} bytes), access={}",
-                    buffer, sizeInFloats, sizeBytes, access);
-
-            return new OpenCLBuffer(buffer, sizeInFloats, (int) sizeBytes, access);
-        }
+        return new OpenCLBuffer(buffer, sizeInFloats, (int) sizeBytes, access, driver);
     }
 
     /**
@@ -106,12 +135,22 @@ public class OpenCLBuffer implements GPUBuffer {
      * @return New OpenCL buffer with data
      */
     public static OpenCLBuffer createWithData(float[] data, BufferAccess access) {
-        var buffer = create(data.length, access);
-        buffer.upload(data);
+        return createWithData(data, access, LWJGL);
+    }
+
+    static OpenCLBuffer createWithData(float[] data, BufferAccess access, Driver driver) {
+        var buffer = create(data.length, access, driver);
+        try {
+            buffer.upload(data);
+        } catch (Throwable failure) {
+            buffer.close(); // the caller never gets it, so nothing else can
+            throw failure;
+        }
         return buffer;
     }
 
-    private OpenCLBuffer(long buffer, int sizeInFloats, int sizeInBytes, BufferAccess access) {
+    private OpenCLBuffer(long buffer, int sizeInFloats, int sizeInBytes, BufferAccess access, Driver driver) {
+        this.driver = driver;
         this.buffer = buffer;
         this.sizeInFloats = sizeInFloats;
         this.sizeInBytes = sizeInBytes;
@@ -157,17 +196,7 @@ public class OpenCLBuffer implements GPUBuffer {
             byteBuffer.asFloatBuffer().put(data);
             byteBuffer.rewind();
 
-            var ctx = OpenCLContext.getInstance();
-            int error = clEnqueueWriteBuffer(
-                    ctx.getCommandQueue(),
-                    buffer,
-                    true, // blocking
-                    0,
-                    byteBuffer,
-                    null,
-                    null
-            );
-            checkError(error, "clEnqueueWriteBuffer");
+            driver.write(buffer, byteBuffer);
 
             log.trace("Uploaded {} floats ({} bytes) to buffer", data.length, data.length * Float.BYTES);
         } finally {
@@ -270,7 +299,7 @@ public class OpenCLBuffer implements GPUBuffer {
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
-            int error = clReleaseMemObject(buffer);
+            int error = driver.release(buffer);
             if (error != CL_SUCCESS) {
                 log.error("Failed to release OpenCL buffer {}: error {}", buffer, error);
             } else {

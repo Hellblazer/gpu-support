@@ -43,9 +43,10 @@ The service automatically uses GPU when available, falls back to CPU otherwise.
 ```java
 var compute = ComputeService.getInstance();
 
-System.out.println(compute.getBackend());           // METAL, OPENCL, or CPU_FALLBACK
+System.out.println(compute.getBackend());           // OPENCL or CPU_FALLBACK
 System.out.println(compute.getBackend().isGPU());   // true if GPU backend
 System.out.println(compute.isGPUAvailable());       // true if GPU ready
+System.out.println(compute.lastBackend());          // what ran the last vectorAdd, saxpy or scale
 ```
 
 ## Custom Kernels
@@ -152,7 +153,7 @@ Environment variable:
 ```bash
 GPU_BACKEND=cpu ./myapp        # Force CPU
 GPU_BACKEND=opencl ./myapp     # Force OpenCL
-GPU_BACKEND=metal ./myapp      # Force Metal
+GPU_BACKEND=metal ./myapp      # Selects Metal; ComputeService runs OpenCL kernels and reports OPENCL
 ```
 
 ### Disable GPU

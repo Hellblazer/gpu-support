@@ -71,10 +71,22 @@ public class ComputeService {
     private final UnaryOperator<String> kernelSources;
 
     private ComputeService() {
-        this.backend = BackendSelector.getOptimalBackend();
+        this.backend = runnable(BackendSelector.getOptimalBackend(), GPUBackend.OPENCL::isAvailable);
         this.gpuAvailable = () -> backend.isGPU() && backend.isAvailable();
         this.kernelSources = KernelLoader::loadOpenCLKernel;
         log.info("ComputeService initialized with backend: {}", backend.getDisplayName());
+    }
+
+    /**
+     * This class runs OpenCL kernels only, so a GPU selection is OpenCL where OpenCL is available, and the CPU where
+     * it is not or is disabled. {@link BackendSelector} selects METAL on any Mac and does not read the
+     * {@code gpu.disable} system property.
+     */
+    static GPUBackend runnable(GPUBackend selected, BooleanSupplier openCLAvailable) {
+        if (!selected.isGPU()) {
+            return selected;
+        }
+        return openCLAvailable.getAsBoolean() ? GPUBackend.OPENCL : GPUBackend.CPU_FALLBACK;
     }
 
     /** A test says whether there is a GPU, and can fail its path by failing to supply a kernel. */
@@ -112,7 +124,7 @@ public class ComputeService {
     /**
      * Get the active backend.
      *
-     * @return Current backend
+     * @return {@link GPUBackend#OPENCL}, or {@link GPUBackend#CPU_FALLBACK} where there is no OpenCL to run on
      */
     public GPUBackend getBackend() {
         return backend;
@@ -136,8 +148,9 @@ public class ComputeService {
                 lastBackend.set(GPUBackend.OPENCL);
                 return result;
             } catch (Exception e) {
-                if (failureLogged.add(operation)) {
-                    log.warn("GPU {} failed, falling back to CPU; later failures are logged at debug", operation, e);
+                if (failureLogged.add(operation + " " + e.getClass().getName())) {
+                    log.warn("GPU {} failed, falling back to CPU; later failures of this kind are logged at debug",
+                             operation, e);
                 } else {
                     log.debug("GPU {} failed, falling back to CPU", operation, e);
                 }

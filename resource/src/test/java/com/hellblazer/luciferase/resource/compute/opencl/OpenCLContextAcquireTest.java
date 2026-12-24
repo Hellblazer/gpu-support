@@ -1,6 +1,12 @@
 package com.hellblazer.luciferase.resource.compute.opencl;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -9,6 +15,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -205,6 +212,88 @@ class OpenCLContextAcquireTest {
 
         assertEquals(List.of("queue", "context"), order);
         assertArrayEquals(new Throwable[] { broken }, failure.getSuppressed());
+    }
+
+    /** A host with a platform and no usable device is asked again by every GPU call. */
+    @Test
+    void aRepeatedFailureIsAnErrorOnlyOnce() {
+        var driver = new FakeDriver();
+        driver.noQueue = new RuntimeException("Failed to create OpenCL command queue: -6");
+        var context = new OpenCLContext(driver);
+
+        var logged = capture(() -> {
+            for (int i = 0; i < 3; i++) {
+                assertThrows(RuntimeException.class, context::acquire);
+            }
+        });
+
+        assertEquals(List.of(Level.ERROR, Level.DEBUG, Level.DEBUG),
+                     logged.stream().filter(e -> e.getMessage().startsWith("OpenCL initialization"))
+                           .map(ILoggingEvent::getLevel).toList());
+        for (var event : logged) {
+            if (event.getMessage().startsWith("OpenCL initialization")) {
+                assertNotNull(event.getThrowableProxy(), "no exception with: " + event);
+            }
+        }
+    }
+
+    @Test
+    void anotherFailureIsAnErrorAgain() {
+        var driver = new FakeDriver();
+        var context = new OpenCLContext(driver);
+
+        var logged = capture(() -> {
+            driver.noQueue = new RuntimeException("Failed to create OpenCL command queue: -6");
+            assertThrows(RuntimeException.class, context::acquire);
+            driver.noQueue = new RuntimeException("Failed to create OpenCL command queue: -5");
+            assertThrows(RuntimeException.class, context::acquire);
+        });
+
+        assertEquals(2, logged.stream().filter(e -> e.getLevel() == Level.ERROR).count());
+    }
+
+    /**
+     * {@code getRefCount()} takes no lock. The warning is logged from inside {@code release()}, so an appender sees
+     * the count that another thread could read at that moment.
+     */
+    @Test
+    void anUnpairedReleaseNeverShowsANegativeCount() {
+        var unpaired = new OpenCLContext(new FakeDriver());
+        var seen = new ArrayList<Integer>();
+        var logger = (Logger) LoggerFactory.getLogger(OpenCLContext.class);
+        var appender = new AppenderBase<ILoggingEvent>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                if (event.getLevel() == Level.WARN) {
+                    seen.add(unpaired.getRefCount());
+                }
+            }
+        };
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            unpaired.release();
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertEquals(List.of(0), seen);
+    }
+
+    private static List<ILoggingEvent> capture(Runnable work) {
+        var logger = (Logger) LoggerFactory.getLogger(OpenCLContext.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        var level = logger.getLevel();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(Level.DEBUG);
+        try {
+            work.run();
+        } finally {
+            logger.setLevel(level);
+            logger.detachAppender(appender);
+        }
+        return appender.list;
     }
 
     @Test
