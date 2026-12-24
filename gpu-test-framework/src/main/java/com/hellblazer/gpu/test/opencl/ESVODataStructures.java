@@ -18,8 +18,15 @@ import java.nio.IntBuffer;
 public class ESVODataStructures {
 
     /**
-     * Octree node structure matching GPU layout.
+     * Octree node structure matching GPU layout: {@code OctreeNode} of {@code kernels/esvo_raycast.cl}.
      * Size: 32 bytes (aligned)
+     * <p>
+     * {@link #childDescriptor} of a node with children holds the leaf mask in bits 0-7, the child mask in bits 8-15
+     * (bit {@code i} for the octant that is the upper half in x when {@code i & 1}, in y when {@code i & 2}, in z when
+     * {@code i & 4}), a far flag in bit 16 (that kernel has no far pointer table and ignores it), the index in the
+     * node array of the first child in bits 17-30, and a valid flag in bit 31. The children that exist lie side by
+     * side from that index, in octant order. A node with no child mask is a leaf, filled when
+     * {@link #attributes} is greater than zero.
      */
     public static class OctreeNode {
         public int childDescriptor;    // 4 bytes: child pointer and validity mask
@@ -62,8 +69,8 @@ public class ESVODataStructures {
     }
     
     /**
-     * Ray structure for GPU ray traversal.
-     * Size: 32 bytes (aligned)
+     * Ray structure for GPU ray traversal: {@code Ray} of {@code kernels/esvo_raycast.cl}, eight packed floats.
+     * Size: 32 bytes
      */
     public static class Ray {
         public float originX, originY, originZ;        // 12 bytes: ray origin
@@ -104,6 +111,8 @@ public class ESVODataStructures {
     /**
      * Traversal stack entry for ray-octree intersection.
      * Size: 16 bytes (aligned)
+     * <p>
+     * {@code kernels/esvo_raycast.cl} keeps its own stack in private memory and does not read this.
      */
     public static class StackEntry {
         public int nodeIndex;           // 4 bytes: index of octree node
@@ -125,8 +134,9 @@ public class ESVODataStructures {
     }
     
     /**
-     * Intersection result from ray traversal.
-     * Size: 32 bytes (aligned)
+     * Intersection result from ray traversal: {@code IntersectionResult} of {@code kernels/esvo_raycast.cl}, eight
+     * packed four byte values.
+     * Size: 32 bytes
      */
     public static class IntersectionResult {
         public int hit;                 // 4 bytes: 1 if hit, 0 if miss
@@ -194,8 +204,11 @@ public class ESVODataStructures {
     }
     
     /**
-     * Global parameters for ESVO traversal.
-     * Size: 64 bytes (aligned)
+     * Global parameters for ESVO traversal: {@code TraversalParams} of {@code kernels/esvo_raycast.cl}.
+     * Size: 64 bytes
+     * <p>
+     * That kernel reads {@link #maxDepth}, {@link #maxIterations}, {@link #rootSize} and the root origin; it reads no
+     * other field. Its {@code esvo_shadow_ray} is the any-hit traversal, whatever {@link #shadowRays} says.
      */
     public static class TraversalParams {
         public int maxDepth;            // 4 bytes: maximum octree depth
@@ -231,6 +244,7 @@ public class ESVODataStructures {
             buffer.putInt(padding3);
             buffer.putInt(padding4);
             buffer.putInt(padding5);
+            buffer.putInt(0); // fifteen fields are 60 bytes, the kernel's struct is SIZE_BYTES
             buffer.flip();
             return buffer;
         }

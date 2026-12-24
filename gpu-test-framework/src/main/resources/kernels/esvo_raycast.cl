@@ -1,10 +1,12 @@
 // ESVO Ray Traversal OpenCL Kernel
 // Port of GLSL compute shader for CI-compatible testing
 
-// Structure definitions matching CUDA reference (UNIFIED)
-// OctreeNode is ESVODataStructures.OctreeNode, 32 bytes
+// The structs a buffer holds are those of ESVODataStructures, byte for byte: four byte scalars only, no float3,
+// which is sixteen bytes wide here.
+
+// ESVODataStructures.OctreeNode, 32 bytes
 typedef struct {
-    int childDescriptor;  // [childptr(14)|far(1)|childmask(8)|leafmask(8)]
+    int childDescriptor;  // [valid(1)|childptr(14)|far(1)|childmask(8)|leafmask(8)]
     int contourData;      // [contour_ptr(24)|contour_mask(8)]
     float minValue;
     float maxValue;
@@ -12,79 +14,179 @@ typedef struct {
     int padding[3];
 } OctreeNode;
 
+// ESVODataStructures.Ray, 32 bytes
 typedef struct {
-    float3 origin;
-    float3 direction;
+    float originX, originY, originZ;
+    float directionX, directionY, directionZ;
     float tMin;
     float tMax;
 } Ray;
 
+// ESVODataStructures.IntersectionResult, 32 bytes
 typedef struct {
     int hit;
     float t;
-    float3 normal;
+    float normalX, normalY, normalZ;
     int voxelValue;
     int nodeIndex;
-    int iterations;
+    int iterations;       // nodes visited
 } IntersectionResult;
 
+// ESVODataStructures.TraversalParams, 64 bytes
 typedef struct {
-    int nodeIndex;
-    float tEntry;
-    float tExit;
-    int level;
-} StackEntry;
-
-typedef struct {
-    int maxDepth;
-    int maxIterations;
-    float epsilon;
+    int maxDepth;         // a node this many levels below the root is a leaf
+    int maxIterations;    // a ray that would visit more nodes reports what it has found by then
+    float epsilon;        // not read
     float rootSize;
-    float3 rootOrigin;
-    int beamOptimization;
-    int contourEnabled;
-    int shadowRays;
-    int padding[5];
+    float rootX, rootY, rootZ;
+    int beamOptimization; // not read
+    int contourEnabled;   // not read
+    int shadowRays;       // not read: esvo_shadow_ray is the any-hit traversal
+    int padding[6];
 } TraversalParams;
 
-// Utility functions
-float3 transformPoint(float3 p, float3 origin, float size) {
-    return (p - origin) / size;
-}
+// The deepest tree traversed: a float cannot tell the cells of a deeper one apart
+#define ESVO_MAX_LEVELS 23
 
-int getChildIndex(float3 pos) {
-    int idx = 0;
-    if (pos.x >= 0.5f) idx |= 1;
-    if (pos.y >= 0.5f) idx |= 2;
-    if (pos.z >= 0.5f) idx |= 4;
-    return idx;
-}
+// A node on the path from the root, with the octants of it still to try
+typedef struct {
+    int nodeIndex;
+    int next;             // how many octants have been tried
+    float3 origin;        // minimum corner of the node's cell
+} Frame;
 
-float3 getChildOffset(int childIndex) {
-    float3 offset;
-    offset.x = (childIndex & 1) ? 0.5f : 0.0f;
-    offset.y = (childIndex & 2) ? 0.5f : 0.0f;
-    offset.z = (childIndex & 4) ? 0.5f : 0.0f;
-    return offset;
+// The stretch of the ray between the planes lo and hi of one axis, as (from, to)
+float2 slab(float origin, float direction, float lo, float hi) {
+    if (direction == 0.0f) {
+        // parallel to the planes: all of the ray or none of it, both planes included
+        return (origin >= lo && origin <= hi) ? (float2)(-INFINITY, INFINITY) : (float2)(INFINITY, -INFINITY);
+    }
+    float a = (lo - origin) / direction;
+    float b = (hi - origin) / direction;
+    return (float2)(fmin(a, b), fmax(a, b));
 }
 
 bool rayBoxIntersection(Ray ray, float3 boxMin, float3 boxMax,
                         float* tEntry, float* tExit) {
-    float3 invDir = 1.0f / ray.direction;
-    float3 t0 = (boxMin - ray.origin) * invDir;
-    float3 t1 = (boxMax - ray.origin) * invDir;
-    
-    float3 tMin = min(t0, t1);
-    float3 tMax = max(t0, t1);
-    
-    *tEntry = max(max(tMin.x, tMin.y), tMin.z);
-    *tExit = min(min(tMax.x, tMax.y), tMax.z);
-    
+    float2 x = slab(ray.originX, ray.directionX, boxMin.x, boxMax.x);
+    float2 y = slab(ray.originY, ray.directionY, boxMin.y, boxMax.y);
+    float2 z = slab(ray.originZ, ray.directionZ, boxMin.z, boxMax.z);
+
+    *tEntry = fmax(fmax(x.x, y.x), z.x);
+    *tExit = fmin(fmin(x.y, y.y), z.y);
+
     // a hit only where the box's stretch of the ray overlaps the ray's own, tMin to tMax
-    return *tEntry <= *tExit && *tExit >= 0.0f && max(*tEntry, ray.tMin) <= min(*tExit, ray.tMax);
+    return *tEntry <= *tExit && *tExit >= 0.0f && fmax(*tEntry, ray.tMin) <= fmin(*tExit, ray.tMax);
 }
 
-// Main ray traversal kernel
+// The filled leaf the ray reaches first between tMin and tMax; with anyHit, the first one the traversal comes to.
+//
+// A node with no child mask is a leaf, filled when attributes > 0. The children of a node are those of the child
+// mask; they lie side by side from childptr, an index into nodes, in octant order. The leaf mask and the far flag
+// are not read: there is no far pointer table among the arguments.
+//
+// Depth first, the octants of a node tried front to back: a ray crosses each middle plane of a cell once at most,
+// from the near side to the far side, so trying octant k ^ flip for k = 0..7, flip having a bit for each axis the
+// ray runs down, meets them in the order the ray does. The nearest hit is kept whatever the order, as a ray in a
+// middle plane is in both halves at once.
+IntersectionResult traverse(__global const OctreeNode* nodes, Ray ray, TraversalParams params, bool anyHit) {
+    IntersectionResult result = { 0, FLT_MAX, 0.0f, 0.0f, 0.0f, 0, -1, 0 };
+
+    float3 rootOrigin = (float3)(params.rootX, params.rootY, params.rootZ);
+    float tEntry, tExit;
+    if (!rayBoxIntersection(ray, rootOrigin, rootOrigin + params.rootSize, &tEntry, &tExit)) {
+        return result;
+    }
+
+    int flip = (ray.directionX < 0.0f ? 1 : 0) | (ray.directionY < 0.0f ? 2 : 0) | (ray.directionZ < 0.0f ? 4 : 0);
+    int maxLevel = min(params.maxDepth, ESVO_MAX_LEVELS);
+
+    Frame stack[ESVO_MAX_LEVELS];
+    int depth = 0;        // frames on the stack, and so the level of the node about to be visited
+
+    // the node to visit: the root first
+    bool visit = true;
+    int nodeIndex = 0;
+    float3 nodeOrigin = rootOrigin;
+    float nodeEntry = tEntry;
+
+    while (true) {
+        if (visit) {
+            visit = false;
+            if (result.iterations >= params.maxIterations) {
+                break;
+            }
+            result.iterations++;
+            OctreeNode node = nodes[nodeIndex];
+
+            if (((node.childDescriptor >> 8) & 0xFF) == 0 || depth >= maxLevel) {
+                float t = fmax(nodeEntry, ray.tMin);
+                if (node.attributes > 0 && t < result.t) {
+                    result.hit = 1;
+                    result.t = t;
+                    result.nodeIndex = nodeIndex;
+                    result.voxelValue = node.attributes;
+
+                    // the normal of the face the hit point is nearest to
+                    float size = params.rootSize / (float)(1 << depth);
+                    float3 hitPoint = (float3)(ray.originX, ray.originY, ray.originZ)
+                                      + (float3)(ray.directionX, ray.directionY, ray.directionZ) * t;
+                    float3 offset = hitPoint - (nodeOrigin + size * 0.5f);
+                    float3 a = fabs(offset);
+                    result.normalX = a.x > a.y && a.x > a.z ? sign(offset.x) : 0.0f;
+                    result.normalY = !(a.x > a.y && a.x > a.z) && a.y > a.z ? sign(offset.y) : 0.0f;
+                    result.normalZ = !(a.x > a.y && a.x > a.z) && !(a.y > a.z) ? sign(offset.z) : 0.0f;
+
+                    if (anyHit) {
+                        break;
+                    }
+                }
+            } else {
+                // depth < maxLevel, so there is room
+                stack[depth].nodeIndex = nodeIndex;
+                stack[depth].next = 0;
+                stack[depth].origin = nodeOrigin;
+                depth++;
+            }
+        }
+
+        if (depth == 0) {
+            break;
+        }
+
+        int top = depth - 1;
+        if (stack[top].next == 8) {
+            depth--;
+            continue;
+        }
+        int octant = stack[top].next ^ flip;
+        stack[top].next++;
+
+        int descriptor = nodes[stack[top].nodeIndex].childDescriptor;
+        int childMask = (descriptor >> 8) & 0xFF;
+        if (!(childMask & (1 << octant))) {
+            continue;
+        }
+
+        float childSize = params.rootSize / (float)(1 << depth); // the size of a child of the top node
+        float3 childOrigin = stack[top].origin + childSize * (float3)((octant & 1) ? 1.0f : 0.0f,
+                                                                 (octant & 2) ? 1.0f : 0.0f,
+                                                                 (octant & 4) ? 1.0f : 0.0f);
+        float childEntry, childExit;
+        if (rayBoxIntersection(ray, childOrigin, childOrigin + childSize, &childEntry, &childExit)
+            && fmax(childEntry, ray.tMin) < result.t) {
+            // CUDA reference sparse indexing: child_ptr + popcount(child_mask & ((1 << octant) - 1))
+            nodeIndex = ((descriptor >> 17) & 0x3FFF) + popcount(childMask & ((1 << octant) - 1));
+            nodeOrigin = childOrigin;
+            nodeEntry = childEntry;
+            visit = true;
+        }
+    }
+
+    return result;
+}
+
+// Main ray traversal kernel: the nearest hit
 __kernel void esvo_raycast(
     __global const OctreeNode* nodes,
     __global const Ray* rays,
@@ -94,133 +196,8 @@ __kernel void esvo_raycast(
 {
     int rayId = get_global_id(0);
     if (rayId >= numRays) return;
-    
-    // Initialize result
-    IntersectionResult result;
-    result.hit = 0;
-    result.t = FLT_MAX;
-    result.normal = (float3)(0.0f, 0.0f, 0.0f);
-    result.voxelValue = 0;
-    result.nodeIndex = -1;
-    result.iterations = 0;
-    
-    // Load ray
-    Ray ray = rays[rayId];
-    
-    // Initialize traversal stack
-    StackEntry stack[32];  // Max depth
-    int stackPtr = 0;
-    
-    // Check root intersection
-    float3 boxMin = params->rootOrigin;
-    float3 boxMax = params->rootOrigin + params->rootSize;
-    float tEntry, tExit;
-    
-    if (!rayBoxIntersection(ray, boxMin, boxMax, &tEntry, &tExit)) {
-        results[rayId] = result;
-        return;
-    }
-    
-    // Push root onto stack
-    stack[0].nodeIndex = 0;
-    stack[0].tEntry = max(tEntry, ray.tMin);
-    stack[0].tExit = min(tExit, ray.tMax);
-    stack[0].level = 0;
-    stackPtr = 1;
-    
-    // Main traversal loop
-    while (stackPtr > 0 && result.iterations < params->maxIterations) {
-        result.iterations++;
-        
-        // Pop from stack
-        stackPtr--;
-        StackEntry current = stack[stackPtr];
-        
-        // Skip if we've already found a closer intersection
-        if (current.tEntry > result.t) continue;
-        
-        // Load node
-        OctreeNode node = nodes[current.nodeIndex];
-        
-        // Check if this is a leaf
-        bool isLeaf = (node.childDescriptor == 0) || (current.level >= params->maxDepth);
-        
-        if (isLeaf) {
-            // Check voxel intersection
-            if (node.attributes > 0) {  // Non-empty voxel
-                result.hit = 1;
-                result.t = current.tEntry;
-                result.nodeIndex = current.nodeIndex;
-                result.voxelValue = node.attributes;
-                
-                // Calculate normal (simplified - actual implementation would be more complex)
-                float3 hitPoint = ray.origin + ray.direction * current.tEntry;
-                float3 nodeCenter = params->rootOrigin + params->rootSize * 0.5f;
-                float nodeSize = params->rootSize / (float)(1 << current.level);
-                
-                // Find which face we hit
-                float3 localPos = (hitPoint - nodeCenter) / nodeSize;
-                float3 absPos = fabs(localPos);
-                
-                if (absPos.x > absPos.y && absPos.x > absPos.z) {
-                    result.normal = (float3)(sign(localPos.x), 0.0f, 0.0f);
-                } else if (absPos.y > absPos.z) {
-                    result.normal = (float3)(0.0f, sign(localPos.y), 0.0f);
-                } else {
-                    result.normal = (float3)(0.0f, 0.0f, sign(localPos.z));
-                }
-                
-                // Early termination for first hit
-                if (!params->shadowRays) {
-                    break;
-                }
-            }
-        } else {
-            // Process children
-            float childSize = params->rootSize / (float)(1 << (current.level + 1));
-            
-            // Calculate ray entry point in node space
-            float3 entryPoint = ray.origin + ray.direction * current.tEntry;
-            float3 nodeOrigin = params->rootOrigin;  // Should calculate actual node origin
-            float3 localEntry = transformPoint(entryPoint, nodeOrigin, childSize * 2.0f);
-            
-            // Traverse children in ray order
-            for (int i = 0; i < 8; i++) {
-                int childIdx = i;  // Should be sorted by ray direction
-                
-                // Check if child exists
-                if (!(node.childDescriptor & (1 << childIdx))) continue;
-                
-                // Calculate child bounds
-                float3 childOffset = getChildOffset(childIdx);
-                float3 childMin = nodeOrigin + childOffset * childSize;
-                float3 childMax = childMin + childSize;
-                
-                float childTEntry, childTExit;
-                if (rayBoxIntersection(ray, childMin, childMax,
-                                       &childTEntry, &childTExit)) {
-                    
-                    // Only process if potentially closer than current result
-                    if (childTEntry < result.t && stackPtr < 31) {
-                        // CUDA reference sparse indexing: parent_ptr + popcount(child_masks & ((1 << childIdx) - 1))
-                        int childMask = (node.childDescriptor >> 8) & 0xFF;
-                        int childPtr = (node.childDescriptor >> 17) & 0x3FFF;
-                        int popCount = popcount(childMask & ((1 << childIdx) - 1));
-                        int childNodeIndex = childPtr + popCount;
-                        
-                        stack[stackPtr].nodeIndex = childNodeIndex;
-                        stack[stackPtr].tEntry = max(childTEntry, current.tEntry);
-                        stack[stackPtr].tExit = min(childTExit, current.tExit);
-                        stack[stackPtr].level = current.level + 1;
-                        stackPtr++;
-                    }
-                }
-            }
-        }
-    }
-    
-    // Store result
-    results[rayId] = result;
+
+    results[rayId] = traverse(nodes, rays[rayId], *params, false);
 }
 
 // Beam optimization kernel (simplified version)
@@ -234,13 +211,13 @@ __kernel void esvo_beam_raycast(
 {
     int rayId = get_global_id(0);
     if (rayId >= numRays) return;
-    
+
     // For CI testing, fall back to standard traversal
     // Full beam optimization would require additional data structures
-    esvo_raycast(nodes, rays, results, params, numRays);
+    results[rayId] = traverse(nodes, rays[rayId], *params, false);
 }
 
-// Shadow ray kernel (optimized for binary visibility)
+// Shadow ray kernel (binary visibility: stops at the first filled leaf)
 __kernel void esvo_shadow_ray(
     __global const OctreeNode* nodes,
     __global const Ray* rays,
@@ -250,20 +227,6 @@ __kernel void esvo_shadow_ray(
 {
     int rayId = get_global_id(0);
     if (rayId >= numRays) return;
-    
-    Ray ray = rays[rayId];
-    
-    // Simple traversal looking for any intersection
-    float3 boxMin = params->rootOrigin;
-    float3 boxMax = params->rootOrigin + params->rootSize;
-    float tEntry, tExit;
-    
-    if (!rayBoxIntersection(ray, boxMin, boxMax, &tEntry, &tExit)) {
-        visibility[rayId] = 1;  // No intersection with scene
-        return;
-    }
-    
-    // Simplified shadow test - check root node only for CI testing
-    OctreeNode root = nodes[0];
-    visibility[rayId] = (root.attributes == 0) ? 1 : 0;
+
+    visibility[rayId] = traverse(nodes, rays[rayId], *params, true).hit ? 0 : 1;
 }

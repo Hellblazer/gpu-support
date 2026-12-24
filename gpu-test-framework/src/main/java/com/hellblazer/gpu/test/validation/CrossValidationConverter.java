@@ -342,7 +342,8 @@ public class CrossValidationConverter {
     }
     
     /**
-     * Generates test octree data that can be used by both implementations.
+     * Generates test octree data for {@code kernels/esvo_raycast.cl}, laid out as
+     * {@link ESVODataStructures.OctreeNode} describes.
      */
     public static class TestDataGenerator {
         
@@ -352,9 +353,14 @@ public class CrossValidationConverter {
             int maxNodes = calculateMaxNodes(depth);
             List<ESVODataStructures.OctreeNode> nodes = new ArrayList<>();
             
-            // Create root
+            // Create root: all eight children, or itself the only voxel
             ESVODataStructures.OctreeNode root = new ESVODataStructures.OctreeNode();
-            root.childDescriptor = 0xFF;  // All children exist initially
+            if (depth > 0) {
+                root.childDescriptor = 0xFF << 8;
+            } else {
+                root.attributes = Math.random() < fillProbability ? 1 : 0;
+                root.maxValue = root.attributes;
+            }
             nodes.add(root);
             
             // Build tree level by level
@@ -377,8 +383,11 @@ public class CrossValidationConverter {
                 ESVODataStructures.OctreeNode parent = nodes.get(parentStart + p);
                 
                 // Create children based on parent's descriptor
+                int childMask = (parent.childDescriptor >> 8) & 0xFF;
+                int firstChild = nodes.size();
+                int leafMask = 0;
                 for (int c = 0; c < 8; c++) {
-                    if ((parent.childDescriptor & (1 << c)) != 0) {
+                    if ((childMask & (1 << c)) != 0) {
                         ESVODataStructures.OctreeNode child = new ESVODataStructures.OctreeNode();
                         
                         // Decide if this is a leaf or internal node
@@ -390,12 +399,16 @@ public class CrossValidationConverter {
                             child.maxValue = child.attributes;
                         } else {
                             // Internal node with random children
-                            child.childDescriptor = (int)(Math.random() * 256);
+                            child.childDescriptor = (int)(Math.random() * 256) << 8;
                         }
+                        leafMask |= child.childDescriptor == 0 ? 1 << c : 0;
                         
                         nodes.add(child);
                         childCount++;
                     }
+                }
+                if (childMask != 0) {
+                    parent.childDescriptor = childDescriptor(firstChild, childMask, leafMask);
                 }
             }
             
@@ -405,6 +418,20 @@ public class CrossValidationConverter {
             }
         }
         
+        /**
+         * The descriptor of a node with children: valid flag, index of the first child (14 bits), child mask, leaf
+         * mask.
+         *
+         * @throws IllegalStateException if the index does not fit in the 14 bits there are for it
+         */
+        static int childDescriptor(int firstChild, int childMask, int leafMask) {
+            if (firstChild > 0x3FFF) {
+                throw new IllegalStateException("The tree is too large: the first child of a node is at index "
+                                                + firstChild + ", past " + 0x3FFF);
+            }
+            return 0x80000000 | firstChild << 17 | childMask << 8 | leafMask;
+        }
+
         private static int calculateMaxNodes(int depth) {
             int total = 0;
             int levelNodes = 1;
