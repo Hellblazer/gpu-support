@@ -2,14 +2,15 @@ package com.hellblazer.luciferase.gpu.test.metal;
 
 import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
 import com.hellblazer.luciferase.gpu.test.KernelResourceLoader;
+import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.lwjgl.bgfx.*;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.system.Platform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,15 +41,18 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         unavailable = tryMetal();
     }
 
-    /** An assumption per test, so that a host without Metal reports each as skipped, with the reason. */
-    @BeforeEach
-    void checkMetalEnabled() {
-        assumeTrue(unavailable == null, unavailable);
+    /**
+     * bgfx is what only {@link #testComputeBuffersGetValidHandles} uses. The other tests run Metal through
+     * {@link MetalKernel}, and must not be skipped because bgfx does not start.
+     */
+    private static void assumeBgfx() {
+        assumeTrue(Platform.get() == Platform.MACOSX, "Metal only available on macOS");
+        DeviceRequirement.assumeDevice(unavailable == null, unavailable);
     }
 
-    /** @return why Metal cannot be used here, or null when it can */
+    /** @return why bgfx cannot use Metal here, or null when it can */
     private static String tryMetal() {
-        if (!System.getProperty("os.name").toLowerCase().contains("mac")) {
+        if (Platform.get() != Platform.MACOSX) {
             return "Metal only available on macOS";
         }
 
@@ -72,6 +76,7 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     
     @Test
     public void testComputeBuffersGetValidHandles() {
+        assumeBgfx();
         withMetalContext(context -> {
             FloatBuffer data = MemoryUtil.memAllocFloat(1024);
             BGFXVertexLayout layout = floatLayout();
