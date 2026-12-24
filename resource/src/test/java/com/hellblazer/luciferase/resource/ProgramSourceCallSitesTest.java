@@ -20,8 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>A scan of the {@code .java} files under {@code src} of every module the root pom lists, comments and string
  * literals removed. It flags the identifiers {@code clCreateProgramWithSource}, {@code glShaderSource} (also
- * {@code ARB}) and {@code glCreateShaderProgramv}, with or without the {@code n} prefix, however they are used:
- * a call, a method reference, a static import. It does not look at arguments.
+ * {@code ARB}), {@code glCreateShaderProgramv} (also {@code EXT}), {@code glCreateShaderProgramEXT} and
+ * {@code glNamedStringARB}, with or without the {@code n} prefix, however they are used: a call, a method
+ * reference, a static import. It does not look at arguments.
  *
  * <p>It cannot see a call made by reflection or through a function address under another name, source that a
  * dependency hands over itself (bgfx shaders, for one), code generated during the build, or unicode escapes in an
@@ -30,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProgramSourceCallSitesTest {
 
     private static final Pattern SOURCE_CALL = Pattern.compile(
-    "\\bn?(clCreateProgramWithSource|glShaderSource(ARB)?|glCreateShaderProgramv(EXT)?)\\b");
+    "\\bn?(clCreateProgramWithSource|glShaderSource(ARB)?|glCreateShaderProgram(v(EXT)?|EXT)|glNamedStringARB)\\b");
 
     // text blocks, strings, character literals, line and block comments, whichever starts first
     private static final Pattern NOT_CODE = Pattern.compile(
@@ -97,6 +98,13 @@ class ProgramSourceCallSitesTest {
         assertFlags("nclCreateProgramWithSource(context, 1, strings, lengths, errcode);");
         assertFlags("ARBShaderObjects.glShaderSourceARB(shader, source);");
         assertFlags("glCreateShaderProgramv(GL_COMPUTE_SHADER, source);");
+    }
+
+    @Test
+    void flagsTheIncludeAndSeparateShaderForms() {
+        assertFlags("glNamedStringARB(GL_SHADER_INCLUDE_ARB, name, source);");
+        assertFlags("glCreateShaderProgramEXT(GL_COMPUTE_SHADER, source);");
+        assertFlags("nglNamedStringARB(type, nameLength, name, sourceLength, source);");
     }
 
     @Test
