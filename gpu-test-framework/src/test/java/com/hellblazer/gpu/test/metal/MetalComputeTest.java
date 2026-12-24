@@ -4,7 +4,7 @@ import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
 import com.hellblazer.luciferase.gpu.test.KernelResourceLoader;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.lwjgl.bgfx.*;
@@ -15,6 +15,8 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.time.Duration;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -50,7 +52,7 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         
         // Try to initialize bgfx with Metal backend
         try {
-            BGFXInit init = metalInit(1);
+            BGFXInit init = metalInit();
             try {
                 if (bgfx_init(init)) {
                     metalAvailable = true;
@@ -92,124 +94,164 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         });
     }
 
-    /**
-     * Meant to show that a Metal compute kernel ({@code vector_add} in {@code metal_vector_add.metal}) adds two
-     * buffers: {@code result[i] = i + 2i}. It cannot run as written, for two reasons.
-     * {@code bgfx_create_shader} takes a binary compiled by bgfx's {@code shaderc} from its own shader
-     * language, and is given Metal source text. And bgfx has no call that reads a compute buffer back, so
-     * {@code result} is never written and the assertions would compare against uninitialised memory.
-     */
-    @Disabled("needs a shaderc binary and a way to read a compute buffer back; see the javadoc")
     @Test
     public void testMetalComputeShader() {
-        withMetalContext(context -> {
-            log.info("Testing Metal compute shader execution");
-            
-            // Create compute shader for simple vector addition
-            String shaderSource = KernelResourceLoader.loadKernel("shaders/metal_vector_add.metal");
-            
-            // Create buffers
-            int numElements = 1024;
-            FloatBuffer a = MemoryUtil.memAllocFloat(numElements);
-            FloatBuffer b = MemoryUtil.memAllocFloat(numElements);
-            FloatBuffer result = MemoryUtil.memAllocFloat(numElements);
-            
-            // Initialize data
-            for (int i = 0; i < numElements; i++) {
-                a.put(i, (float)i);
-                b.put(i, (float)(i * 2));
+        assumeTrue(MetalKernel.supported(), "the Metal runner is arm64 only");
+        int elements = 1024;
+        ByteBuffer a = MemoryUtil.memAlloc(elements * Float.BYTES);
+        ByteBuffer b = MemoryUtil.memAlloc(elements * Float.BYTES);
+        ByteBuffer result = MemoryUtil.memCalloc(elements * Float.BYTES);
+        try {
+            for (int i = 0; i < elements; i++) {
+                a.putFloat(i * Float.BYTES, i);
+                b.putFloat(i * Float.BYTES, i * 2.0f);
             }
-            
-            // Create bgfx buffers
-            BGFXVertexLayout layout = floatLayout();
-            short bufferA = createComputeBuffer(a, layout, BGFX_BUFFER_COMPUTE_READ);
-            short bufferB = createComputeBuffer(b, layout, BGFX_BUFFER_COMPUTE_READ);
-            short bufferResult = createOutputBuffer(numElements, layout);
-            
-            // Compile shader
-            short shader = compileMetalComputeShader(shaderSource);
-            short program = bgfx_create_compute_program(shader, true);
-            
-            // Set compute buffers
-            bgfx_set_compute_dynamic_vertex_buffer(0, bufferA, BGFX_ACCESS_READ);
-            bgfx_set_compute_dynamic_vertex_buffer(1, bufferB, BGFX_ACCESS_READ);
-            bgfx_set_compute_dynamic_vertex_buffer(2, bufferResult, BGFX_ACCESS_WRITE);
-            
-            // Dispatch compute
-            bgfx_dispatch(0, program, numElements / 64, 1, 1, 0);
-            
-            // Submit frame
-            bgfx_frame(false);
-            
-            // Read results
-            // Note: bgfx doesn't have direct buffer read, need to use different approach
-            // This would typically be done through a memory mapping or frame capture
-            
-            // Validate results
-            for (int i = 0; i < numElements; i++) {
-                float expected = i + (i * 2.0f);
-                assertEquals(expected, result.get(i), 0.001f,
-                    "Incorrect result at index " + i);
+
+            MetalKernel.run(KernelResourceLoader.loadKernel("shaders/metal_vector_add.metal"), "vector_add",
+                            elements, a, b, result);
+
+            for (int i = 0; i < elements; i++) {
+                assertEquals(i * 3.0f, result.getFloat(i * Float.BYTES), "index " + i);
             }
-            
-            log.info("Metal compute shader test passed");
-            
-            // Cleanup
+        } finally {
             MemoryUtil.memFree(a);
             MemoryUtil.memFree(b);
             MemoryUtil.memFree(result);
-            layout.free();
-            bgfx_destroy_program(program);
-            bgfx_destroy_dynamic_vertex_buffer(bufferA);
-            bgfx_destroy_dynamic_vertex_buffer(bufferB);
-            bgfx_destroy_dynamic_vertex_buffer(bufferResult);
-        });
+        }
     }
-    
+
+    // MSL aligns a float3 to 16 bytes, so the shader's structs are these sizes
+    private static final int RAY_BYTES    = 48; // origin 0, direction 16, tMin 32, tMax 36
+    private static final int BOX_BYTES    = 32; // min 0, max 16
+    private static final int RESULT_BYTES = 32; // hit 0, t 4, normal 16
+
+    private static final float[] BOX_MIN = { -1.0f, -2.0f, -0.5f };
+    private static final float[] BOX_MAX = { 1.5f, 1.0f, 2.0f };
+    private static final float   T_MIN   = 0.001f;
+
+    /** The ray-box kernel against the same slab test on the CPU, over seeded rays. */
     @Test
     public void testMetalRayTraversal() {
-        withMetalContext(context -> {
-            log.info("Testing Metal ray traversal compute shader");
-            
-            // Metal shader for ray-box intersection
-            String shaderSource = KernelResourceLoader.loadKernel("shaders/metal_ray_traversal.metal");
-            
-            // Test implementation would continue here...
-            log.info("Metal ray traversal test completed");
-        });
+        assumeTrue(MetalKernel.supported(), "the Metal runner is arm64 only");
+        var rays = seededRays(1024);
+        ByteBuffer rayBuffer = MemoryUtil.memCalloc(rays.length * RAY_BYTES);
+        ByteBuffer box = MemoryUtil.memCalloc(BOX_BYTES);
+        ByteBuffer results = MemoryUtil.memCalloc(rays.length * RESULT_BYTES);
+        try {
+            for (int axis = 0; axis < 3; axis++) {
+                box.putFloat(axis * Float.BYTES, BOX_MIN[axis]);
+                box.putFloat(16 + axis * Float.BYTES, BOX_MAX[axis]);
+            }
+            for (int i = 0; i < rays.length; i++) {
+                int at = i * RAY_BYTES;
+                for (int axis = 0; axis < 3; axis++) {
+                    rayBuffer.putFloat(at + axis * Float.BYTES, rays[i][axis]);
+                    rayBuffer.putFloat(at + 16 + axis * Float.BYTES, rays[i][3 + axis]);
+                }
+                rayBuffer.putFloat(at + 32, T_MIN);
+                rayBuffer.putFloat(at + 36, 100.0f);
+            }
+
+            MetalKernel.run(KernelResourceLoader.loadKernel("shaders/metal_ray_traversal.metal"), "ray_traversal",
+                            rays.length, rayBuffer, box, results);
+
+            int hits = 0;
+            for (int i = 0; i < rays.length; i++) {
+                var slab = slab(rays[i]);
+                boolean expected = slab[0] <= slab[1] && slab[1] >= 0;
+                int at = i * RESULT_BYTES;
+                assertEquals(expected ? 1 : 0, results.getInt(at), "hit of ray " + i);
+                if (expected) {
+                    hits++;
+                    assertEquals(Math.max(slab[0], T_MIN), results.getFloat(at + 4), 1e-3f, "t of ray " + i);
+                } else {
+                    assertEquals(1e30f, results.getFloat(at + 4), "t of ray " + i);
+                }
+                assertEquals(expected ? 1.0f : 0.0f, results.getFloat(at + 16), "normal of ray " + i);
+            }
+            assertTrue(hits > rays.length / 10 && hits < rays.length * 9 / 10, "one-sided rays: " + hits + " hits");
+            // two that can be checked by hand: into the face at x = -1, and away from it
+            assertEquals(1, results.getInt(0));
+            assertEquals(4.0f, results.getFloat(4), 1e-3f);
+            assertEquals(0, results.getInt(RESULT_BYTES));
+        } finally {
+            MemoryUtil.memFree(rayBuffer);
+            MemoryUtil.memFree(box);
+            MemoryUtil.memFree(results);
+        }
     }
-    
-    @Test 
+
+    /**
+     * Rays as origin then direction. Ones that graze the box or run nearly along an axis are left out: there
+     * the GPU's fast math and the CPU may differ.
+     */
+    private static float[][] seededRays(int count) {
+        var rays = new float[count][];
+        rays[0] = new float[] { -5.0f, 0.1f, 0.2f, 1.0f, 0.01f, 0.01f };
+        rays[1] = new float[] { -5.0f, 0.1f, 0.2f, -1.0f, 0.01f, 0.01f };
+        var random = new Random(42);
+        for (int i = 2; i < count; ) {
+            var ray = new float[6];
+            for (int axis = 0; axis < 3; axis++) {
+                ray[axis] = random.nextFloat() * 10 - 5;
+                ray[3 + axis] = random.nextFloat() * 6 - 3 - ray[axis];
+            }
+            var slab = slab(ray);
+            if (Math.abs(ray[3]) < 0.01f || Math.abs(ray[4]) < 0.01f || Math.abs(ray[5]) < 0.01f
+            || Math.abs(slab[1] - slab[0]) < 0.01f || Math.abs(slab[1]) < 0.01f) {
+                continue;
+            }
+            rays[i++] = ray;
+        }
+        return rays;
+    }
+
+    /** Where the ray's line enters and leaves the box. */
+    private static float[] slab(float[] ray) {
+        float entry = -Float.MAX_VALUE;
+        float exit = Float.MAX_VALUE;
+        for (int axis = 0; axis < 3; axis++) {
+            float inverse = 1.0f / ray[3 + axis];
+            float near = (BOX_MIN[axis] - ray[axis]) * inverse;
+            float far = (BOX_MAX[axis] - ray[axis]) * inverse;
+            entry = Math.max(entry, Math.min(near, far));
+            exit = Math.min(exit, Math.max(near, far));
+        }
+        return new float[] { entry, exit };
+    }
+
+    /**
+     * A million additions, with the kernel compiled and the buffers copied there and back. The result is
+     * checked by {@link #testMetalComputeShader}.
+     */
+    @Tag("performance")
+    @Test
     public void testMetalPerformance() {
-        withMetalContext(context -> {
-            if (!isOpenCLAvailable()) {
-                log.info("Skipping performance test - no GPU available");
-                return;
-            }
-            
-            log.info("Running Metal performance benchmark");
-            
-            int[] sizes = {1000, 10000, 100000};
-            
-            for (int size : sizes) {
-                long startTime = System.nanoTime();
-                
-                // Dispatch compute work
-                // ... performance test implementation ...
-                
-                long elapsed = System.nanoTime() - startTime;
-                float msTime = elapsed / 1_000_000.0f;
-                
-                log.info("Metal compute - Size: {}, Time: {} ms, Throughput: {} ops/sec",
-                    size, String.format("%.3f", msTime), String.format("%.0f", (size / msTime) * 1000));
-            }
-        });
+        assumeTrue(MetalKernel.supported(), "the Metal runner is arm64 only");
+        int elements = 1 << 20;
+        ByteBuffer a = MemoryUtil.memCalloc(elements * Float.BYTES);
+        ByteBuffer b = MemoryUtil.memCalloc(elements * Float.BYTES);
+        ByteBuffer result = MemoryUtil.memCalloc(elements * Float.BYTES);
+        try {
+            var source = KernelResourceLoader.loadKernel("shaders/metal_vector_add.metal");
+            long start = System.nanoTime();
+
+            MetalKernel.run(source, "vector_add", elements, a, b, result);
+
+            var elapsed = Duration.ofNanos(System.nanoTime() - start);
+            log.info("Metal vector add of {} elements: {} ms", elements, elapsed.toMillis());
+            assertTrue(elapsed.compareTo(Duration.ofSeconds(2)) < 0, "took " + elapsed);
+        } finally {
+            MemoryUtil.memFree(a);
+            MemoryUtil.memFree(b);
+            MemoryUtil.memFree(result);
+        }
     }
-    
+
     // Helper methods
     
     private void withMetalContext(MetalContextConsumer consumer) {
-        BGFXInit init = metalInit(1024);
+        BGFXInit init = metalInit();
         try {
             if (!bgfx_init(init)) {
                 throw new RuntimeException("Failed to initialize bgfx with Metal backend");
@@ -227,15 +269,18 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         }
     }
     
-    /** bgfx's defaults for a Metal renderer. The caller frees the struct. */
-    private static BGFXInit metalInit(int size) {
+    /**
+     * bgfx's defaults for a headless Metal renderer. With no window bgfx wants a resolution of 0x0, and fails
+     * to initialize with any other. The caller frees the struct.
+     */
+    private static BGFXInit metalInit() {
         BGFXInit init = BGFXInit.calloc();
         bgfx_init_ctor(init);
         init.type(BGFX_RENDERER_TYPE_METAL);
         init.vendorId(BGFX_PCI_ID_NONE);
         init.resolution(res -> res
-            .width(size)
-            .height(size)
+            .width(0)
+            .height(0)
             .reset(BGFX_RESET_NONE));
         return init;
     }
@@ -280,15 +325,6 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     private static short createOutputBuffer(int elements, BGFXVertexLayout layout) {
         return requireValid(bgfx_create_dynamic_vertex_buffer(elements, layout, BGFX_BUFFER_COMPUTE_WRITE),
                             "vertex buffer");
-    }
-
-    private short compileMetalComputeShader(String source) {
-        ByteBuffer shaderCode = MemoryUtil.memUTF8(source);
-        try {
-            return requireValid(bgfx_create_shader(bgfx_copy(shaderCode)), "shader");
-        } finally {
-            MemoryUtil.memFree(shaderCode);
-        }
     }
 
     @FunctionalInterface

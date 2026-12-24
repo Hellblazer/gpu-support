@@ -26,6 +26,8 @@
 
     <properties>
         <gpu.test.jvmFlags/>
+        <!-- wall-clock bounds run only when this is overridden, e.g. -Dgpu.test.excludedGroups=none -->
+        <gpu.test.excludedGroups>performance</gpu.test.excludedGroups>
     </properties>
 
     <profiles>
@@ -230,6 +232,7 @@
                         <include>**/*Tests.java</include>
                     </includes>
                     <!-- <groups>framework</groups> Run framework tests by default -->
+                    <excludedGroups>${gpu.test.excludedGroups}</excludedGroups>
                     <!-- Use parent configuration for JVM arguments and add GPU-specific settings -->
                     <argLine>-Xmx512m -Xms256m --add-modules jdk.incubator.vector -Djava.awt.headless=true ${gpu.test.jvmFlags}</argLine>
                 </configuration>
