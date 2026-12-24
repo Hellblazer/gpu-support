@@ -2,6 +2,7 @@ package com.hellblazer.luciferase.gpu.test.metal;
 
 import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
 import com.hellblazer.luciferase.gpu.test.KernelResourceLoader;
+import com.hellblazer.luciferase.gpu.test.opencl.ESVODataStructures;
 import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -121,10 +122,8 @@ public class MetalComputeTest extends CICompatibleGPUTest {
         }
     }
 
-    // MSL aligns a float3 to 16 bytes, so the shader's structs are these sizes
-    private static final int RAY_BYTES    = 48; // origin 0, direction 16, tMin 32, tMax 36
-    private static final int BOX_BYTES    = 32; // min 0, max 16
-    private static final int RESULT_BYTES = 32; // hit 0, t 4, normal 16
+    // The box is two MSL float3, sixteen bytes each; rays and results are those of ESVODataStructures
+    private static final int BOX_BYTES = 32; // min 0, max 16
 
     private static final float[] BOX_MIN = { -1.0f, -2.0f, -0.5f };
     private static final float[] BOX_MAX = { 1.5f, 1.0f, 2.0f };
@@ -137,59 +136,171 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     /** The ray-box kernel against the same slab test on the CPU, over seeded rays. */
     @Test
     public void testMetalRayTraversal() {
-        assumeTrue(MetalKernel.supported(), "the Metal kernel runner needs macOS on arm64");
         var rays = rays();
-        ByteBuffer rayBuffer = MemoryUtil.memCalloc(rays.length * RAY_BYTES);
+        var results = trace(rays);
+
+        int hits = 0;
+        int normals = 0;
+        for (int i = 0; i < rays.length; i++) {
+            // the box's stretch of the ray and the ray's own have to overlap
+            var slab = slab(rays[i]);
+            float near = Math.max(slab[0], rays[i][6]);
+            boolean expected = near <= Math.min(slab[1], rays[i][7]);
+            if (i >= SEEDED) {
+                // by construction, whatever the line above says: beyond tMax, before tMin, then ending inside
+                assertEquals(i >= SEEDED + 2 * LIMITED, expected, "reference for ray " + i);
+            }
+            var result = results[i];
+            assertEquals(expected ? 1 : 0, result.hit, "hit of ray " + i);
+            if (expected) {
+                hits++;
+                assertEquals(near, result.t, 1e-3f, "t of ray " + i);
+                var normal = entryNormal(rays[i]);
+                if (normal != null) {
+                    normals++;
+                    assertNormal(normal, result, "ray " + i);
+                }
+            } else {
+                assertEquals(1e30f, result.t, "t of ray " + i);
+                assertNormal(new float[3], result, "miss " + i);
+            }
+        }
+        assertTrue(hits > rays.length / 10 && hits < rays.length * 9 / 10, "one-sided rays: " + hits + " hits");
+        assertTrue(normals > hits * 3 / 4, normals + " normals compared of " + hits + " hits");
+        // two that can be checked by hand: into the face at x = -1, and away from it
+        assertEquals(1, results[0].hit);
+        assertEquals(4.0f, results[0].t, 1e-3f);
+        assertNormal(new float[] { -1, 0, 0 }, results[0], "into the face at x = -1");
+        assertEquals(0, results[1].hit);
+    }
+
+    /** From each of the six sides, straight and at a slant: the normal is that of the face entered. */
+    @Test
+    public void testMetalRayNormalOfEachFace() {
+        float[] centre = { 0.25f, -0.5f, 0.75f };
+        for (int axis = 0; axis < 3; axis++) {
+            for (int side : new int[] { -1, 1 }) {
+                for (float slant : new float[] { 0.0f, 0.1f }) {
+                    var ray = new float[] { centre[0], centre[1], centre[2], slant, slant, slant, 0, 100 };
+                    ray[axis] = centre[axis] + side * 5;
+                    ray[3 + axis] = -side;
+                    var expected = new float[3];
+                    expected[axis] = side;
+
+                    var result = trace(ray)[0];
+
+                    assertEquals(1, result.hit, "axis " + axis + " side " + side + " slant " + slant);
+                    assertNormal(expected, result, "axis " + axis + " side " + side + " slant " + slant);
+                }
+            }
+        }
+    }
+
+    /** A ray along an axis in one of the box's face planes is on the box; a hair outside it is not. */
+    @Test
+    public void testMetalRayInAFacePlane() {
+        float[] centre = { 0.25f, -0.5f, 0.75f };
+        for (int along = 0; along < 3; along++) {
+            for (int across = 0; across < 3; across++) {
+                if (across == along) {
+                    continue;
+                }
+                for (boolean low : new boolean[] { true, false }) {
+                    var ray = new float[] { centre[0], centre[1], centre[2], 0, 0, 0, 0, 100 };
+                    ray[along] = BOX_MIN[along] - 4;
+                    ray[3 + along] = 1;
+                    ray[across] = low ? BOX_MIN[across] : BOX_MAX[across];
+                    var beside = ray.clone();
+                    beside[across] += low ? -1e-4f : 1e-4f;
+                    var which = "along " + along + " in the " + (low ? "low" : "high") + " face of " + across;
+
+                    var results = trace(ray, beside);
+
+                    assertEquals(1, results[0].hit, which);
+                    assertEquals(4.0f, results[0].t, 1e-5f, which);
+                    assertEquals(0, results[1].hit, "beside, " + which);
+                }
+            }
+        }
+    }
+
+    /** A negative tMin reaches behind the origin. */
+    @Test
+    public void testMetalRayBehindTheOrigin() {
+        var ray = new float[] { 5, 0, 0, 1, 0, 0, -10, 0 };
+        var ahead = ray.clone();
+        ahead[6] = 0;
+        ahead[7] = 100;
+
+        var results = trace(ray, ahead);
+
+        assertEquals(1, results[0].hit);
+        assertEquals(-6.0f, results[0].t, 1e-5f);
+        assertEquals(0, results[1].hit);
+    }
+
+    /** Runs the shader over the rays against the box from {@code BOX_MIN} to {@code BOX_MAX}. */
+    private static ESVODataStructures.IntersectionResult[] trace(float[]... rays) {
+        assumeTrue(MetalKernel.supported(), "the Metal kernel runner needs macOS on arm64");
+        ByteBuffer rayBuffer = MemoryUtil.memAlloc(rays.length * ESVODataStructures.Ray.SIZE_BYTES);
         ByteBuffer box = MemoryUtil.memCalloc(BOX_BYTES);
-        ByteBuffer results = MemoryUtil.memCalloc(rays.length * RESULT_BYTES);
+        ByteBuffer buffer = MemoryUtil.memCalloc(rays.length * ESVODataStructures.IntersectionResult.SIZE_BYTES);
         try {
             for (int axis = 0; axis < 3; axis++) {
                 box.putFloat(axis * Float.BYTES, BOX_MIN[axis]);
                 box.putFloat(16 + axis * Float.BYTES, BOX_MAX[axis]);
             }
-            for (int i = 0; i < rays.length; i++) {
-                int at = i * RAY_BYTES;
-                for (int axis = 0; axis < 3; axis++) {
-                    rayBuffer.putFloat(at + axis * Float.BYTES, rays[i][axis]);
-                    rayBuffer.putFloat(at + 16 + axis * Float.BYTES, rays[i][3 + axis]);
-                }
-                rayBuffer.putFloat(at + 32, rays[i][6]);
-                rayBuffer.putFloat(at + 36, rays[i][7]);
+            for (var values : rays) {
+                var ray = new ESVODataStructures.Ray();
+                ray.originX = values[0];
+                ray.originY = values[1];
+                ray.originZ = values[2];
+                ray.directionX = values[3];
+                ray.directionY = values[4];
+                ray.directionZ = values[5];
+                ray.tMin = values[6];
+                ray.tMax = values[7];
+                rayBuffer.put(ray.toBuffer());
             }
+            rayBuffer.flip();
 
             MetalKernel.run(KernelResourceLoader.loadKernel("shaders/metal_ray_traversal.metal"), "ray_traversal",
-                            rays.length, rayBuffer, box, results);
+                            rays.length, rayBuffer, box, buffer);
 
-            int hits = 0;
+            var results = new ESVODataStructures.IntersectionResult[rays.length];
+            var read = buffer.duplicate().order(buffer.order());
             for (int i = 0; i < rays.length; i++) {
-                // the box's stretch of the ray and the ray's own have to overlap
-                var slab = slab(rays[i]);
-                float near = Math.max(slab[0], rays[i][6]);
-                boolean expected = near <= Math.min(slab[1], rays[i][7]);
-                if (i >= SEEDED) {
-                    // by construction, whatever the line above says: beyond tMax, before tMin, then ending inside
-                    assertEquals(i >= SEEDED + 2 * LIMITED, expected, "reference for ray " + i);
-                }
-                int at = i * RESULT_BYTES;
-                assertEquals(expected ? 1 : 0, results.getInt(at), "hit of ray " + i);
-                if (expected) {
-                    hits++;
-                    assertEquals(near, results.getFloat(at + 4), 1e-3f, "t of ray " + i);
-                } else {
-                    assertEquals(1e30f, results.getFloat(at + 4), "t of ray " + i);
-                }
-                assertEquals(expected ? 1.0f : 0.0f, results.getFloat(at + 16), "normal of ray " + i);
+                results[i] = ESVODataStructures.IntersectionResult.fromBuffer(read);
             }
-            assertTrue(hits > rays.length / 10 && hits < rays.length * 9 / 10, "one-sided rays: " + hits + " hits");
-            // two that can be checked by hand: into the face at x = -1, and away from it
-            assertEquals(1, results.getInt(0));
-            assertEquals(4.0f, results.getFloat(4), 1e-3f);
-            assertEquals(0, results.getInt(RESULT_BYTES));
+            return results;
         } finally {
             MemoryUtil.memFree(rayBuffer);
             MemoryUtil.memFree(box);
-            MemoryUtil.memFree(results);
+            MemoryUtil.memFree(buffer);
         }
+    }
+
+    private static void assertNormal(float[] expected, ESVODataStructures.IntersectionResult result, String which) {
+        assertArrayEquals(expected, new float[] { result.normalX + 0.0f, result.normalY + 0.0f,
+                                                  result.normalZ + 0.0f }, "normal of " + which);
+    }
+
+    /** The normal of the face the ray's line enters the box by, or null where it enters too near an edge to say. */
+    private static float[] entryNormal(float[] ray) {
+        var near = new float[3];
+        for (int axis = 0; axis < 3; axis++) {
+            near[axis] = Math.min((BOX_MIN[axis] - ray[axis]) / ray[3 + axis],
+                                  (BOX_MAX[axis] - ray[axis]) / ray[3 + axis]);
+        }
+        int face = near[0] >= near[1] && near[0] >= near[2] ? 0 : near[1] >= near[2] ? 1 : 2;
+        for (int axis = 0; axis < 3; axis++) {
+            if (axis != face && near[face] - near[axis] < 1e-4f) {
+                return null;
+            }
+        }
+        var normal = new float[3];
+        normal[face] = ray[3 + face] > 0 ? -1 : 1;
+        return normal;
     }
 
     /**

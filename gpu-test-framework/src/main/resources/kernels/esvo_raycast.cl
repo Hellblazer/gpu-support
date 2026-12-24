@@ -3,6 +3,14 @@
 
 // The structs a buffer holds are those of ESVODataStructures, byte for byte: four byte scalars only, no float3,
 // which is sixteen bytes wide here.
+//
+// IntersectionResult.hit is 1 for a hit, 0 for a miss and ESVO_INCOMPLETE (-1) for a ray that could not be followed
+// to its answer: maxIterations ran out, a node with children lay deeper than ESVO_MAX_LEVELS with maxDepth asking for
+// more, or a node index was not below nodeCount. An incomplete result's other fields hold no answer, and
+// esvo_shadow_ray does not call such a ray visible.
+//
+// For whoever builds the tree: a node cut off at maxDepth is read by its own attributes, like a leaf. An internal
+// node left at attributes 0 then reads as empty, whatever is below it.
 
 // ESVODataStructures.OctreeNode, 32 bytes
 typedef struct {
@@ -35,18 +43,25 @@ typedef struct {
 // ESVODataStructures.TraversalParams, 64 bytes
 typedef struct {
     int maxDepth;         // a node this many levels below the root is a leaf
-    int maxIterations;    // a ray that would visit more nodes reports what it has found by then
+    int maxIterations;    // a ray that would visit more nodes is incomplete
     float epsilon;        // not read
     float rootSize;
     float rootX, rootY, rootZ;
     int beamOptimization; // not read
     int contourEnabled;   // not read
     int shadowRays;       // not read: esvo_shadow_ray is the any-hit traversal
-    int padding[6];
+    int nodeCount;        // nodes in the node buffer; with none, every ray is incomplete
+    int padding[5];
 } TraversalParams;
 
-// The deepest tree traversed: a float cannot tell the cells of a deeper one apart
+// The deepest tree traversed. A float runs out sooner for a root far from the origin: with a root of size 1, rays
+// aimed through the centre of a voxel and of its neighbour were all answered rightly down to level 23 with the root at
+// the origin, 22 at coordinate 1, 18 at 16, 12 at 1024 and 6 at 65536 (2000 rays a level, Apple OpenCL), and wrongly
+// a level further down. Rays nearer a voxel's edges give out sooner. Keep the root near the origin.
 #define ESVO_MAX_LEVELS 23
+
+// IntersectionResult.hit of a ray whose traversal was cut short: neither a hit nor a miss
+#define ESVO_INCOMPLETE -1
 
 // A node on the path from the root, with the octants of it still to try
 typedef struct {
@@ -75,8 +90,9 @@ bool rayBoxIntersection(Ray ray, float3 boxMin, float3 boxMax,
     *tEntry = fmax(fmax(x.x, y.x), z.x);
     *tExit = fmin(fmin(x.y, y.y), z.y);
 
-    // a hit only where the box's stretch of the ray overlaps the ray's own, tMin to tMax
-    return *tEntry <= *tExit && *tExit >= 0.0f && fmax(*tEntry, ray.tMin) <= fmin(*tExit, ray.tMax);
+    // a hit only where the box's stretch of the ray overlaps the ray's own, tMin to tMax; a negative tMin reaches
+    // behind the origin
+    return *tEntry <= *tExit && fmax(*tEntry, ray.tMin) <= fmin(*tExit, ray.tMax);
 }
 
 // The filled leaf the ray reaches first between tMin and tMax; with anyHit, the first one the traversal comes to.
@@ -91,6 +107,12 @@ bool rayBoxIntersection(Ray ray, float3 boxMin, float3 boxMax,
 // middle plane is in both halves at once.
 IntersectionResult traverse(__global const OctreeNode* nodes, Ray ray, TraversalParams params, bool anyHit) {
     IntersectionResult result = { 0, FLT_MAX, 0.0f, 0.0f, 0.0f, 0, -1, 0 };
+    bool incomplete = false;
+
+    if (params.nodeCount <= 0) {
+        result.hit = ESVO_INCOMPLETE;
+        return result;
+    }
 
     float3 rootOrigin = (float3)(params.rootX, params.rootY, params.rootZ);
     float tEntry, tExit;
@@ -113,13 +135,17 @@ IntersectionResult traverse(__global const OctreeNode* nodes, Ray ray, Traversal
     while (true) {
         if (visit) {
             visit = false;
-            if (result.iterations >= params.maxIterations) {
+            if (result.iterations >= params.maxIterations || nodeIndex >= params.nodeCount) {
+                incomplete = true;
                 break;
             }
             result.iterations++;
             OctreeNode node = nodes[nodeIndex];
 
-            if (((node.childDescriptor >> 8) & 0xFF) == 0 || depth >= maxLevel) {
+            bool hasChildren = ((node.childDescriptor >> 8) & 0xFF) != 0;
+            // children the stack has no room for, though the caller asked for them
+            incomplete = incomplete || (hasChildren && depth >= ESVO_MAX_LEVELS && params.maxDepth > ESVO_MAX_LEVELS);
+            if (!hasChildren || depth >= maxLevel) {
                 float t = fmax(nodeEntry, ray.tMin);
                 if (node.attributes > 0 && t < result.t) {
                     result.hit = 1;
@@ -127,15 +153,17 @@ IntersectionResult traverse(__global const OctreeNode* nodes, Ray ray, Traversal
                     result.nodeIndex = nodeIndex;
                     result.voxelValue = node.attributes;
 
-                    // the normal of the face the hit point is nearest to
+                    // the face entered: the plane pair whose entry is last, never a face the ray leaves by
                     float size = params.rootSize / (float)(1 << depth);
-                    float3 hitPoint = (float3)(ray.originX, ray.originY, ray.originZ)
-                                      + (float3)(ray.directionX, ray.directionY, ray.directionZ) * t;
-                    float3 offset = hitPoint - (nodeOrigin + size * 0.5f);
-                    float3 a = fabs(offset);
-                    result.normalX = a.x > a.y && a.x > a.z ? sign(offset.x) : 0.0f;
-                    result.normalY = !(a.x > a.y && a.x > a.z) && a.y > a.z ? sign(offset.y) : 0.0f;
-                    result.normalZ = !(a.x > a.y && a.x > a.z) && !(a.y > a.z) ? sign(offset.z) : 0.0f;
+                    float3 hi = nodeOrigin + size;
+                    float nx = slab(ray.originX, ray.directionX, nodeOrigin.x, hi.x).x;
+                    float ny = slab(ray.originY, ray.directionY, nodeOrigin.y, hi.y).x;
+                    float nz = slab(ray.originZ, ray.directionZ, nodeOrigin.z, hi.z).x;
+                    bool onX = nx >= ny && nx >= nz;
+                    bool onY = !onX && ny >= nz;
+                    result.normalX = onX ? -sign(ray.directionX) : 0.0f;
+                    result.normalY = onY ? -sign(ray.directionY) : 0.0f;
+                    result.normalZ = !onX && !onY ? -sign(ray.directionZ) : 0.0f;
 
                     if (anyHit) {
                         break;
@@ -183,6 +211,9 @@ IntersectionResult traverse(__global const OctreeNode* nodes, Ray ray, Traversal
         }
     }
 
+    if (incomplete) {
+        result.hit = ESVO_INCOMPLETE;
+    }
     return result;
 }
 
@@ -228,5 +259,5 @@ __kernel void esvo_shadow_ray(
     int rayId = get_global_id(0);
     if (rayId >= numRays) return;
 
-    visibility[rayId] = traverse(nodes, rays[rayId], *params, true).hit ? 0 : 1;
+    visibility[rayId] = traverse(nodes, rays[rayId], *params, true).hit == 0 ? 1 : 0;
 }

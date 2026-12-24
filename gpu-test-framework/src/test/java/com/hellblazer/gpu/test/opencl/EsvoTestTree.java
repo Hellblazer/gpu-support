@@ -11,9 +11,6 @@ import java.util.Random;
  */
 final class EsvoTestTree {
 
-    /** Distances closer than this are not told apart: such a ray is left out of a comparison. */
-    static final double EPS = 1e-4;
-
     /** A node: an internal one has at least one child. */
     static final class Node {
         int attributes;
@@ -58,8 +55,9 @@ final class EsvoTestTree {
     }
 
     /**
-     * @param ambiguous the answer turns on a distance under {@link #EPS}
-     * @param normal    the face entered, or {@code null} where the ray starts inside the voxel or enters on an edge
+     * @param ambiguous the answer turns on a distance under {@link #tolerance}
+     * @param normal    the face the ray's line enters the voxel by, or {@code null} where it enters so near an edge
+     *                  that a float cannot tell which face comes last
      */
     record Answer(boolean hit, int value, int nodeIndex, double t, float[] normal, boolean ambiguous) {
     }
@@ -153,6 +151,117 @@ final class EsvoTestTree {
         return node;
     }
 
+    /**
+     * A tree of {@code depth} levels that a brute force can still walk: {@code paths} random paths to that depth, and
+     * here and there a leaf beside them.
+     */
+    static Node sparse(Random random, int depth, int paths) {
+        var value = new int[] { 0 };
+        var root = new Node(0);
+        for (int path = 0; path < paths; path++) {
+            var node = root;
+            for (int level = 1; level <= depth; level++) {
+                int octant = random.nextInt(8);
+                var child = node.children[octant];
+                if (child == null) {
+                    child = level == depth ? leaf(random, value) : new Node(100_000);
+                    node.child(octant, child);
+                }
+                node = child;
+            }
+        }
+        sprinkle(random, root, 0, value);
+        return root;
+    }
+
+    private static Node leaf(Random random, int[] value) {
+        var leaf = new Node(random.nextInt(4) == 0 ? 0 : ++value[0]);
+        leaf.leafDescriptor = random.nextBoolean() ? 0 : 0xFF;
+        return leaf;
+    }
+
+    private static void sprinkle(Random random, Node node, int level, int[] value) {
+        if (node.isLeaf()) {
+            return;
+        }
+        for (var child : node.children) {
+            if (child != null) {
+                sprinkle(random, child, level + 1, value);
+            }
+        }
+        for (int octant = 0; level >= 3 && octant < 8; octant++) {
+            if (node.children[octant] == null && random.nextInt(12) == 0) {
+                node.child(octant, leaf(random, value));
+            }
+        }
+    }
+
+    /** A seeded ray through a point in or just around one of the voxels, however small that is. */
+    Ray aimedRay(Random random) {
+        var voxel = voxels.get(random.nextInt(voxels.size()));
+        double[] low = { voxel.x, voxel.y, voxel.z };
+        var target = new double[3];
+        var direction = new double[3];
+        for (int i = 0; i < 3; i++) {
+            target[i] = low[i] + (2 * random.nextDouble() - 0.5) * voxel.size;
+            direction[i] = random.nextGaussian();
+        }
+        normalise(direction);
+        double away = rootSize * (0.2 + 1.8 * random.nextDouble());
+        int limit = random.nextInt(8);
+        float tMin = limit == 0 ? (float) (-2 * away) : limit == 1 ? (float) (random.nextDouble() * 1.1 * away) : 0.0f;
+        float tMax = limit == 2 ? (float) ((0.9 + 0.2 * random.nextDouble()) * away) : 1000.0f;
+        return ray(target, direction, away, tMin, tMax);
+    }
+
+    /**
+     * A seeded ray that enters {@code voxel} by one face just inside one of its edges: the other face of that edge is
+     * passed between 6e-7 and 3e-6 earlier along the ray, and at a slant, so that the point of entry is closer to the
+     * edge than that, down to where a float cannot say which of the two faces it is nearer.
+     */
+    static Ray edgeRay(Random random, Voxel voxel) {
+        double[] low = { voxel.x, voxel.y, voxel.z };
+        int face = random.nextInt(3);
+        int edge = (face + 1 + random.nextInt(2)) % 3;
+        var direction = new double[3];
+        for (int i = 0; i < 3; i++) {
+            double size = i == edge ? 0.02 + 0.2 * random.nextDouble() : 0.3 + random.nextDouble();
+            direction[i] = (random.nextBoolean() ? 1 : -1) * size;
+        }
+        normalise(direction);
+        double margin = 6e-7 + 2.4e-6 * random.nextDouble();
+        var target = new double[3];
+        for (int i = 0; i < 3; i++) {
+            double entryPlane = direction[i] > 0 ? low[i] : low[i] + voxel.size;
+            double inwards = i == face ? 0
+                             : i == edge ? margin * Math.abs(direction[i])
+                             : voxel.size * (0.3 + 0.4 * random.nextDouble());
+            target[i] = entryPlane + Math.signum(direction[i]) * inwards;
+        }
+        return ray(target, direction, 0.3 + 1.4 * random.nextDouble(), 0.0f, 100.0f);
+    }
+
+    private static void normalise(double[] direction) {
+        double length = Math.sqrt(direction[0] * direction[0] + direction[1] * direction[1]
+                                  + direction[2] * direction[2]);
+        for (int i = 0; i < 3; i++) {
+            direction[i] /= length;
+        }
+    }
+
+    /** The ray that passes through {@code target} at t = {@code away}. */
+    private static Ray ray(double[] target, double[] direction, double away, float tMin, float tMax) {
+        return new Ray((float) (target[0] - away * direction[0]), (float) (target[1] - away * direction[1]),
+                       (float) (target[2] - away * direction[2]), (float) direction[0], (float) direction[1],
+                       (float) direction[2], tMin, tMax);
+    }
+
+    /** How near two distances along a ray may be before a float cannot be relied on to order them. */
+    double tolerance(double t) {
+        double extent = Math.max(Math.abs(rootX), Math.max(Math.abs(rootY), Math.abs(rootZ))) + rootSize;
+        return 4 * Math.ulp((float) Math.max(Math.abs(t), extent));
+    }
+
     /** A seeded ray: from outside or inside the root, some parallel to an axis or a plane, some cut by tMin or tMax. */
     Ray randomRay(Random random) {
         double[] centre = { rootX + rootSize / 2, rootY + rootSize / 2, rootZ + rootSize / 2 };
@@ -185,7 +294,9 @@ final class EsvoTestTree {
         }
         double norm = Math.sqrt(direction[0] * direction[0] + direction[1] * direction[1]
                                 + direction[2] * direction[2]);
-        float tMin = random.nextInt(4) == 0 ? (float) (random.nextDouble() * 3 * rootSize) : 0.0f;
+        int from = random.nextInt(8);
+        float tMin = from < 2 ? (float) (random.nextDouble() * 3 * rootSize)
+                              : from == 2 ? (float) (-random.nextDouble() * 3 * rootSize) : 0.0f;
         float tMax = random.nextInt(4) == 0 ? (float) (random.nextDouble() * 3 * rootSize) : 1000.0f;
         return new Ray((float) origin[0], (float) origin[1], (float) origin[2], (float) (direction[0] / norm),
                        (float) (direction[1] / norm), (float) (direction[2] / norm), tMin, tMax);
@@ -211,7 +322,7 @@ final class EsvoTestTree {
                 double high = low[i] + voxel.size;
                 if (d[i] == 0) {
                     outside |= o[i] < low[i] || o[i] > high;
-                    ambiguous |= Math.abs(o[i] - low[i]) < EPS || Math.abs(o[i] - high) < EPS;
+                    ambiguous |= Math.abs(o[i] - low[i]) < tolerance(0) || Math.abs(o[i] - high) < tolerance(0);
                     continue;
                 }
                 double near = Math.min((low[i] - o[i]) / d[i], (high - o[i]) / d[i]);
@@ -230,8 +341,8 @@ final class EsvoTestTree {
             }
             double from = Math.max(entry, ray.tMin);
             double to = Math.min(exit, ray.tMax);
-            ambiguous |= Math.abs(to - from) < EPS || Math.abs(exit) < EPS;
-            if (from > to || exit < 0) {
+            ambiguous |= Math.abs(to - from) < tolerance(from);
+            if (from > to) {
                 continue;
             }
             if (from < bestT) {
@@ -239,7 +350,7 @@ final class EsvoTestTree {
                 bestT = from;
                 best = voxel;
                 bestNormal = null;
-                if (entry > ray.tMin + EPS && entry - nextEntry > EPS) {
+                if (face >= 0 && entry - nextEntry > 4 * Math.ulp((float) Math.max(1, Math.abs(entry)))) {
                     bestNormal = new float[3];
                     bestNormal[face] = d[face] > 0 ? -1.0f : 1.0f;
                 }
@@ -250,6 +361,6 @@ final class EsvoTestTree {
         if (best == null) {
             return new Answer(false, 0, -1, Double.NaN, null, ambiguous);
         }
-        return new Answer(true, best.value, best.nodeIndex, bestT, bestNormal, ambiguous || second - bestT < EPS);
+        return new Answer(true, best.value, best.nodeIndex, bestT, bestNormal, ambiguous || second - bestT < tolerance(bestT));
     }
 }

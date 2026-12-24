@@ -27,6 +27,9 @@ public class ESVODataStructures {
      * node array of the first child in bits 17-30, and a valid flag in bit 31. The children that exist lie side by
      * side from that index, in octant order. A node with no child mask is a leaf, filled when
      * {@link #attributes} is greater than zero.
+     * <p>
+     * A node cut off at {@link TraversalParams#maxDepth} is read by its own {@link #attributes}, like a leaf: an
+     * internal node left at 0 then reads as empty, whatever is below it.
      */
     public static class OctreeNode {
         public int childDescriptor;    // 4 bytes: child pointer and validity mask
@@ -137,9 +140,11 @@ public class ESVODataStructures {
      * Intersection result from ray traversal: {@code IntersectionResult} of {@code kernels/esvo_raycast.cl}, eight
      * packed four byte values.
      * Size: 32 bytes
+     * <p>
+     * {@link #hit} has three values: compare it with 1, not with 0.
      */
     public static class IntersectionResult {
-        public int hit;                 // 4 bytes: 1 if hit, 0 if miss
+        public int hit;                 // 4 bytes: 1 if hit, 0 if miss, INCOMPLETE if neither
         public float t;                 // 4 bytes: ray parameter at intersection
         public float normalX, normalY, normalZ; // 12 bytes: surface normal
         public int voxelValue;          // 4 bytes: voxel data at intersection
@@ -147,6 +152,9 @@ public class ESVODataStructures {
         public int iterations;          // 4 bytes: number of traversal iterations
         
         public static final int SIZE_BYTES = 32;
+
+        /** {@link #hit} of a ray that could not be followed to its answer: neither a hit nor a miss. */
+        public static final int INCOMPLETE = -1;
         
         public static IntersectionResult fromBuffer(ByteBuffer buffer) {
             IntersectionResult result = new IntersectionResult();
@@ -207,18 +215,27 @@ public class ESVODataStructures {
      * Global parameters for ESVO traversal: {@code TraversalParams} of {@code kernels/esvo_raycast.cl}.
      * Size: 64 bytes
      * <p>
-     * That kernel reads {@link #maxDepth}, {@link #maxIterations}, {@link #rootSize} and the root origin; it reads no
-     * other field. Its {@code esvo_shadow_ray} is the any-hit traversal, whatever {@link #shadowRays} says.
+     * That kernel reads {@link #maxDepth}, {@link #maxIterations}, {@link #rootSize}, the root origin and
+     * {@link #nodeCount}; it reads no other field. Its {@code esvo_shadow_ray} is the any-hit traversal, whatever
+     * {@link #shadowRays} says.
+     * <p>
+     * A new instance describes the unit cube at the origin, 23 levels deep, but holds no node count: set
+     * {@link #nodeCount} to the length of the node buffer, or every ray is {@link IntersectionResult#INCOMPLETE}.
+     * <p>
+     * Keep the root near the origin: the depth a float resolves falls by one level each time the root's coordinates
+     * double past 1 (all 23 levels at the origin, 12 at coordinate 1024, for a root of size 1).
      */
     public static class TraversalParams {
-        public int maxDepth;            // 4 bytes: maximum octree depth
-        public int maxIterations;       // 4 bytes: maximum traversal iterations
+        public int maxDepth = 23;       // 4 bytes: maximum octree depth; the kernel's stack holds 23 levels
+        // 4 bytes: nodes a ray may visit. The default is past the 16,391 that 14 bit child pointers can address.
+        public int maxIterations = 1 << 16;
         public float epsilon;           // 4 bytes: numerical epsilon
-        public float rootSize;          // 4 bytes: size of root voxel
+        public float rootSize = 1.0f;   // 4 bytes: size of root voxel
         public float rootX, rootY, rootZ; // 12 bytes: root voxel origin
         public int beamOptimization;    // 4 bytes: 1 to enable beam optimization
         public int contourEnabled;      // 4 bytes: 1 to enable contour extraction
         public int shadowRays;          // 4 bytes: 1 to enable shadow ray optimization
+        public int nodeCount;           // 4 bytes: nodes in the node buffer
         public int padding1;            // 4 bytes
         public int padding2;            // 4 bytes
         public int padding3;            // 4 bytes
@@ -239,12 +256,12 @@ public class ESVODataStructures {
             buffer.putInt(beamOptimization);
             buffer.putInt(contourEnabled);
             buffer.putInt(shadowRays);
+            buffer.putInt(nodeCount);
             buffer.putInt(padding1);
             buffer.putInt(padding2);
             buffer.putInt(padding3);
             buffer.putInt(padding4);
             buffer.putInt(padding5);
-            buffer.putInt(0); // fifteen fields are 60 bytes, the kernel's struct is SIZE_BYTES
             buffer.flip();
             return buffer;
         }

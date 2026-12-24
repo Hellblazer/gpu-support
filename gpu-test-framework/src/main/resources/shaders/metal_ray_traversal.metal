@@ -1,9 +1,11 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// Each ray against one box. Ray and IntersectionResult are those of ESVODataStructures, byte for byte: four byte
+// scalars, 32 bytes. Box is the two corners, each a float3 and so sixteen bytes; no Java type describes it.
 struct Ray {
-    float3 origin;
-    float3 direction;
+    float originX, originY, originZ;
+    float directionX, directionY, directionZ;
     float tMin;
     float tMax;
 };
@@ -14,23 +16,27 @@ struct Box {
 };
 
 struct IntersectionResult {
-    uint hit;
+    int hit;
     float t;
-    float3 normal;
+    float normalX, normalY, normalZ;
+    int voxelValue;       // not used: a box has none
+    int nodeIndex;        // the box hit, 0, or -1
+    int iterations;
 };
 
-bool ray_box_intersection(Ray ray, Box box, thread float& tEntry, thread float& tExit) {
-    float3 invDir = 1.0 / ray.direction;
-    float3 t0 = (box.min - ray.origin) * invDir;
-    float3 t1 = (box.max - ray.origin) * invDir;
-    
-    float3 tMin = min(t0, t1);
-    float3 tMax = max(t0, t1);
-    
-    tEntry = max(max(tMin.x, tMin.y), tMin.z);
-    tExit = min(min(tMax.x, tMax.y), tMax.z);
-    
-    return tEntry <= tExit && tExit >= 0.0;
+// The stretch of the ray between the planes lo and hi of one axis; false for a ray parallel to them and outside. No
+// infinities: the shader is built with fast math.
+bool slab(float origin, float direction, float lo, float hi, thread float& from, thread float& to) {
+    if (direction == 0.0) {
+        from = -FLT_MAX;
+        to = FLT_MAX;
+        return origin >= lo && origin <= hi;
+    }
+    float a = (lo - origin) / direction;
+    float b = (hi - origin) / direction;
+    from = min(a, b);
+    to = max(a, b);
+    return true;
 }
 
 kernel void ray_traversal(
@@ -41,16 +47,31 @@ kernel void ray_traversal(
 {
     Ray ray = rays[id];
     Box box = boxes[0]; // Test against single box
-    
-    float tEntry, tExit;
-    // a hit only where the box's stretch of the ray overlaps the ray's own, tMin to tMax
-    if (ray_box_intersection(ray, box, tEntry, tExit) && max(tEntry, ray.tMin) <= min(tExit, ray.tMax)) {
-        results[id].hit = 1;
-        results[id].t = max(tEntry, ray.tMin);
-        results[id].normal = float3(1.0, 0.0, 0.0);
-    } else {
-        results[id].hit = 0;
-        results[id].t = 1e30;
-        results[id].normal = float3(0.0);
+
+    float fromX, fromY, fromZ, toX, toY, toZ;
+    bool inX = slab(ray.originX, ray.directionX, box.min.x, box.max.x, fromX, toX);
+    bool inY = slab(ray.originY, ray.directionY, box.min.y, box.max.y, fromY, toY);
+    bool inZ = slab(ray.originZ, ray.directionZ, box.min.z, box.max.z, fromZ, toZ);
+    float tEntry = max(max(fromX, fromY), fromZ);
+    float tExit = min(min(toX, toY), toZ);
+
+    IntersectionResult result = { 0, 1e30, 0.0, 0.0, 0.0, 0, -1, 1 };
+    // a hit only where the box's stretch of the ray overlaps the ray's own, tMin to tMax; a negative tMin reaches
+    // behind the origin
+    if (inX && inY && inZ && max(tEntry, ray.tMin) <= min(tExit, ray.tMax)) {
+        result.hit = 1;
+        result.t = max(tEntry, ray.tMin);
+        result.nodeIndex = 0;
+        // the face entered: the pair of planes whose entry is last
+        bool onX = fromX >= fromY && fromX >= fromZ;
+        bool onY = !onX && fromY >= fromZ;
+        if (onX) {
+            result.normalX = -sign(ray.directionX);
+        } else if (onY) {
+            result.normalY = -sign(ray.directionY);
+        } else {
+            result.normalZ = -sign(ray.directionZ);
+        }
     }
+    results[id] = result;
 }
