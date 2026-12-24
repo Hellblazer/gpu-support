@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Stress and edge case tests for ComputeService.
@@ -191,7 +192,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testVectorAdd_LargeArray_PowerOf2() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         int size = 1 << 20; // 1 million elements
         float[] a = new float[size];
@@ -213,7 +214,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testSaxpy_LargeArray() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         int size = 500_000;
         float[] x = new float[size];
@@ -304,7 +305,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testConcurrentOperations() throws InterruptedException {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         int threadCount = 4;
         int opsPerThread = 10;
@@ -350,7 +351,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testRepeatedOperations_NoMemoryLeak() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         // Run many operations to check for memory leaks
         int iterations = 100;
@@ -371,7 +372,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testCustomOperation_ResourceCleanup() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         String source = """
             __kernel void add(__global const float* a,

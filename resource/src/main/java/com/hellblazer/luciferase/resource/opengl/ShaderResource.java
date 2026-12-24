@@ -2,8 +2,10 @@ package com.hellblazer.luciferase.resource.opengl;
 
 import com.hellblazer.luciferase.resource.GPUResource.ResourceStatistics;
 import com.hellblazer.luciferase.resource.GPUResourceType;
+import com.hellblazer.luciferase.resource.ProgramSource;
 import com.hellblazer.luciferase.resource.ResourceHandle;
 import com.hellblazer.luciferase.resource.ResourceTracker;
+import java.nio.charset.StandardCharsets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -196,7 +198,12 @@ public class ShaderResource extends ResourceHandle<Integer> implements OpenGLRes
             }
             
             // Set source and compile
-            glShaderSource(shaderId, source);
+            try {
+                ProgramSource.setGLShaderSource(shaderId, source);
+            } catch (RuntimeException e) {
+                glDeleteShader(shaderId);
+                throw e;
+            }
             glCompileShader(shaderId);
             
             // Check compilation status
@@ -246,7 +253,7 @@ public class ShaderResource extends ResourceHandle<Integer> implements OpenGLRes
                 if (is == null) {
                     throw new RuntimeException("Shader resource not found: " + resourcePath);
                 }
-                return new String(is.readAllBytes());
+                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
             } catch (Exception e) {
                 throw new RuntimeException("Failed to load shader source: " + resourcePath, e);
             }

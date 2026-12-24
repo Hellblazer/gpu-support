@@ -8,6 +8,7 @@ import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Minimal test to verify OpenCL platform detection works.
@@ -63,10 +64,7 @@ class MinimalOpenCLTest {
     @Test
     void testOpenCLContextBuffer() {
         System.out.println("Testing OpenCLContext buffer creation");
-        if (!openCLAvailable) {
-            System.out.println("OpenCL not available - skipping");
-            return;
-        }
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try {
             System.out.println("Acquiring OpenCLContext...");
@@ -93,10 +91,7 @@ class MinimalOpenCLTest {
     @Test
     void testOpenCLBufferCreate() {
         System.out.println("Testing OpenCLBuffer.create()");
-        if (!openCLAvailable) {
-            System.out.println("OpenCL not available - skipping");
-            return;
-        }
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try {
             System.out.println("Calling OpenCLBuffer.create(256, READ_WRITE)...");

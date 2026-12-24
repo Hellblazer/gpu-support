@@ -1,5 +1,6 @@
 package com.hellblazer.luciferase.resource.gpu;
 
+import com.hellblazer.luciferase.resource.ProgramSource;
 import com.hellblazer.luciferase.resource.ResourceHandle;
 import com.hellblazer.luciferase.resource.ResourceTracker;
 import org.lwjgl.opengl.GL45;
@@ -127,7 +128,7 @@ public class GLProgramHandle extends ResourceHandle<Integer> {
         int shader = GL45.glCreateShader(type.glType);
         shaders.add(shader);
         
-        GL45.glShaderSource(shader, source);
+        ProgramSource.setGLShaderSource(shader, source);
         GL45.glCompileShader(shader);
         
         // Check compilation status

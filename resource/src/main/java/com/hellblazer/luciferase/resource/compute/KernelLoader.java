@@ -145,7 +145,7 @@ public class KernelLoader {
             }
 
             var source = new String(is.readAllBytes(), StandardCharsets.UTF_8);
-            log.debug("Loaded kernel {} ({} bytes)", resourcePath, source.length());
+            log.debug("Loaded kernel {} ({} chars)", resourcePath, source.length());
             return source;
 
         } catch (IOException e) {

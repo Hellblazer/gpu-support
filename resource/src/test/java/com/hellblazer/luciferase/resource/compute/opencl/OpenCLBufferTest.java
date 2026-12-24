@@ -11,6 +11,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.FloatBuffer;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit tests for OpenCLBuffer.
@@ -51,7 +52,7 @@ class OpenCLBufferTest {
 
     @Test
     void testCreateBuffer() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var buffer = OpenCLBuffer.create(256, OpenCLBuffer.BufferAccess.READ_WRITE)) {
             assertNotNull(buffer);
@@ -63,7 +64,7 @@ class OpenCLBufferTest {
 
     @Test
     void testCreateWithData() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         var data = new float[]{1.0f, 2.0f, 3.0f, 4.0f};
         try (var buffer = OpenCLBuffer.createWithData(data, OpenCLBuffer.BufferAccess.READ_WRITE)) {
@@ -75,7 +76,7 @@ class OpenCLBufferTest {
 
     @Test
     void testBufferAccessModes() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var readOnly = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY);
              var writeOnly = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.WRITE_ONLY);
@@ -91,7 +92,7 @@ class OpenCLBufferTest {
 
     @Test
     void testUploadDownloadFloatArray() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var buffer = OpenCLBuffer.create(4, OpenCLBuffer.BufferAccess.READ_WRITE)) {
             var input = new float[]{1.0f, 2.0f, 3.0f, 4.0f};
@@ -106,7 +107,7 @@ class OpenCLBufferTest {
 
     @Test
     void testUploadDownloadFloatBuffer() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var buffer = OpenCLBuffer.create(4, OpenCLBuffer.BufferAccess.READ_WRITE)) {
             FloatBuffer input = MemoryUtil.memAllocFloat(4);
@@ -140,7 +141,7 @@ class OpenCLBufferTest {
 
     @Test
     void testCloseMarksInvalid() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_WRITE);
         assertTrue(buffer.isValid());
@@ -151,7 +152,7 @@ class OpenCLBufferTest {
 
     @Test
     void testDoubleCloseIsSafe() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_WRITE);
         buffer.close();
@@ -161,7 +162,7 @@ class OpenCLBufferTest {
 
     @Test
     void testOperationsAfterCloseThrow() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_WRITE);
         buffer.close();
@@ -173,7 +174,7 @@ class OpenCLBufferTest {
 
     @Test
     void testGetHandle() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_WRITE)) {
             long handle = buffer.getHandle();
@@ -183,7 +184,7 @@ class OpenCLBufferTest {
 
     @Test
     void testLargerBuffer() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         int size = 16384;
         try (var buffer = OpenCLBuffer.create(size, OpenCLBuffer.BufferAccess.READ_WRITE)) {

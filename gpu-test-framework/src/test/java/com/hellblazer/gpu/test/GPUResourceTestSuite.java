@@ -3,6 +3,7 @@ package com.hellblazer.luciferase.gpu.test;
 import com.hellblazer.luciferase.resource.CompositeResourceManager;
 import com.hellblazer.luciferase.resource.GPUResource;
 import com.hellblazer.luciferase.resource.GPUResourceType;
+import com.hellblazer.luciferase.resource.ProgramSource;
 import com.hellblazer.luciferase.resource.ResourceHandle;
 import com.hellblazer.luciferase.resource.UnifiedResourceManager;
 import org.junit.jupiter.api.*;
@@ -516,7 +517,7 @@ public class GPUResourceTestSuite {
     // Helper method to compile shaders
     private int compileShader(int type, String source) {
         int shader = glCreateShader(type);
-        glShaderSource(shader, source);
+        ProgramSource.setGLShaderSource(shader, source);
         glCompileShader(shader);
 
         int compileStatus = glGetShaderi(shader, GL_COMPILE_STATUS);

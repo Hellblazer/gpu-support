@@ -3,6 +3,7 @@ package com.hellblazer.luciferase.gpu.test.examples;
 import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
 import com.hellblazer.luciferase.gpu.test.KernelResourceLoader;
 import com.hellblazer.luciferase.gpu.test.support.TestSupportMatrix;
+import com.hellblazer.luciferase.resource.ProgramSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
@@ -64,21 +65,16 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
         
         // GPU computation (if available)
         if (gpuAvailable) {
-            try {
-                long gpuStart = System.nanoTime();
-                float[] gpuResult = multiplyGPU(matrixA, matrixB, size);
-                long gpuTime = System.nanoTime() - gpuStart;
-                
-                log.info("GPU computation took: {} ms", gpuTime / 1_000_000);
-                log.info("Speedup: {}x", (float)cpuTime / gpuTime);
-                
-                // Validate results match
-                assertArrayEquals(cpuResult, gpuResult, 0.001f, 
-                    "GPU and CPU results should match");
-                
-            } catch (Exception e) {
-                log.warn("GPU computation failed, using CPU result: {}", e.getMessage());
-            }
+            long gpuStart = System.nanoTime();
+            float[] gpuResult = multiplyGPU(matrixA, matrixB, size);
+            long gpuTime = System.nanoTime() - gpuStart;
+            
+            log.info("GPU computation took: {} ms", gpuTime / 1_000_000);
+            log.info("Speedup: {}x", (float)cpuTime / gpuTime);
+            
+            // Validate results match
+            assertArrayEquals(cpuResult, gpuResult, 0.001f, 
+                "GPU and CPU results should match");
         } else {
             log.info("GPU not available, skipping GPU test");
         }
@@ -136,7 +132,7 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
         return C;
     }
     
-    private float[] multiplyGPU(float[] A, float[] B, int N) throws Exception {
+    private float[] multiplyGPU(float[] A, float[] B, int N) {
         try (var stack = MemoryStack.stackPush()) {
             IntBuffer errcode = stack.mallocInt(1);
             
@@ -144,6 +140,11 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
             var platforms = stack.mallocPointer(1);
             CL10.clGetPlatformIDs(platforms, (IntBuffer)null);
             long platform = platforms.get(0);
+            
+            // OpenCL without a GPU (a CPU runtime) is a skip, not a failure
+            var numDevices = stack.ints(0);
+            CL10.clGetDeviceIDs(platform, CL10.CL_DEVICE_TYPE_GPU, null, numDevices);
+            assumeTrue(numDevices.get(0) > 0, "no GPU on the first OpenCL platform");
             
             var devices = stack.mallocPointer(1);
             CL10.clGetDeviceIDs(platform, CL10.CL_DEVICE_TYPE_GPU, devices, (IntBuffer)null);
@@ -184,13 +185,7 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
             checkError(errcode.get(0), "clCreateBuffer C");
             
             // Create and build program
-            var strings = stack.mallocPointer(1);
-            var lengths = stack.mallocPointer(1);
-            var sourceBuffer = stack.UTF8(MATRIX_MULTIPLY_KERNEL);
-            strings.put(0, sourceBuffer);
-            lengths.put(0, MATRIX_MULTIPLY_KERNEL.length());
-            
-            long program = CL10.clCreateProgramWithSource(context, strings, lengths, errcode);
+            long program = ProgramSource.createCLProgram(context, MATRIX_MULTIPLY_KERNEL, errcode);
             checkError(errcode.get(0), "clCreateProgramWithSource");
             
             int buildStatus = CL10.clBuildProgram(program, device, "", null, 0);
@@ -241,13 +236,9 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
     }
     
     private long timeGPU(float[] A, float[] B, int N) {
-        try {
-            long start = System.nanoTime();
-            multiplyGPU(A, B, N);
-            return System.nanoTime() - start;
-        } catch (Exception e) {
-            return -1;
-        }
+        long start = System.nanoTime();
+        multiplyGPU(A, B, N);
+        return System.nanoTime() - start;
     }
     
     private float[] generateMatrix(int size) {

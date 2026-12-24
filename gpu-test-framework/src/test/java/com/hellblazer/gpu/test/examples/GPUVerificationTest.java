@@ -2,6 +2,7 @@ package com.hellblazer.luciferase.gpu.test.examples;
 
 import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
 import com.hellblazer.luciferase.gpu.test.KernelResourceLoader;
+import com.hellblazer.luciferase.resource.ProgramSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
@@ -107,12 +108,7 @@ class GPUVerificationTest extends CICompatibleGPUTest {
             checkCLError(errcode.get(0));
             
             // Create and build program
-            var strings = stack.mallocPointer(1);
-            var lengths = stack.mallocPointer(1);
-            strings.put(0, stack.UTF8(kernelSource));
-            lengths.put(0, kernelSource.length());
-            
-            var program = clCreateProgramWithSource(context, strings, lengths, errcode);
+            var program = ProgramSource.createCLProgram(context, kernelSource, errcode);
             checkCLError(errcode.get(0));
             
             checkCLError(clBuildProgram(program, devicePointer, "", null, NULL));
@@ -308,6 +304,8 @@ class GPUVerificationTest extends CICompatibleGPUTest {
         // Verify this looks like real hardware
         assertNotNull(device.name());
         assertFalse(device.name().isEmpty(), "Device name should not be empty");
+        assertFalse(device.name().contains("\0"), "Device name should not hold the terminator");
+        assertFalse(platform.name().contains("\0"), "Platform name should not hold the terminator");
         
         // Real GPUs should have reasonable specs
         assertTrue(device.computeUnits() > 0, "Should have compute units");
@@ -388,7 +386,7 @@ class GPUVerificationTest extends CICompatibleGPUTest {
             checkCLError(clGetPlatformInfo(platform, param, (ByteBuffer)null, size));
             var buffer = stack.malloc((int)size.get(0));
             checkCLError(clGetPlatformInfo(platform, param, buffer, null));
-            return memUTF8(buffer);
+            return memUTF8(buffer, buffer.remaining() - 1); // without the terminator
         }
     }
     
@@ -398,7 +396,7 @@ class GPUVerificationTest extends CICompatibleGPUTest {
             checkCLError(clGetDeviceInfo(device, param, (ByteBuffer)null, size));
             var buffer = stack.malloc((int)size.get(0));
             checkCLError(clGetDeviceInfo(device, param, buffer, null));
-            return memUTF8(buffer);
+            return memUTF8(buffer, buffer.remaining() - 1); // without the terminator
         }
     }
     

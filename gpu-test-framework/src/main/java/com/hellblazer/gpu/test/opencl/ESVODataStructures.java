@@ -1,6 +1,9 @@
 package com.hellblazer.luciferase.gpu.test.opencl;
 
+import com.hellblazer.luciferase.resource.ProgramSource;
+import com.hellblazer.luciferase.resource.opencl.CLBuildLog;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
@@ -304,46 +307,70 @@ public class ESVODataStructures {
             return results;
         }
         
+        /** {@code clGetContextInfo(CL_CONTEXT_DEVICES)} for one context; a test passes its own. */
+        @FunctionalInterface
+        interface ContextDevicesQuery {
+            int get(PointerBuffer value, PointerBuffer sizeReturn);
+        }
+
+        static long firstDevice(ContextDevicesQuery query) {
+            try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                var size = stack.mallocPointer(1);
+                checkContextQuery(query.get(null, size));
+                var devices = stack.mallocPointer((int) (size.get(0) / org.lwjgl.system.Pointer.POINTER_SIZE));
+                checkContextQuery(query.get(devices, null));
+                return devices.get(0);
+            }
+        }
+
+        private static void checkContextQuery(int error) {
+            if (error != CL10.CL_SUCCESS) {
+                throw new RuntimeException("Failed to get the context's devices: " + error);
+            }
+        }
+
         /**
-         * Compiles an OpenCL program from source.
+         * Compiles an OpenCL program from source, for the first device of the context only: a program compiled
+         * for a context with several devices has no binary for the others.
+         *
+         * @throws IllegalArgumentException if the source is empty
+         * @throws RuntimeException with the build log if the source does not build
          */
         public static long compileProgram(long context, String source) {
+            return compileProgram(context, source, CLBuildLog::read);
+        }
+
+        /** How a failed build's log is read; a test passes its own. */
+        @FunctionalInterface
+        interface BuildLogReader {
+            String read(long program, long device);
+        }
+
+        static long compileProgram(long context, String source, BuildLogReader buildLog) {
+            if (source.isEmpty()) {
+                throw new IllegalArgumentException("Program source is empty");
+            }
+            long device = firstDevice((value, size) -> CL10.clGetContextInfo(context, CL10.CL_CONTEXT_DEVICES,
+                                                                            value, size));
             try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
-                var strings = stack.mallocPointer(1);
-                var lengths = stack.mallocPointer(1);
-                var sourceBuffer = stack.UTF8(source);
-                strings.put(0, sourceBuffer);
-                lengths.put(0, source.length());
-                
-                int[] errcode = new int[1];
-                long program = CL10.clCreateProgramWithSource(context, strings, lengths, errcode);
-                
-                if (errcode[0] != CL10.CL_SUCCESS) {
-                    throw new RuntimeException("Failed to create program: " + errcode[0]);
+                var errcode = stack.mallocInt(1);
+                long program = ProgramSource.createCLProgram(context, source, errcode);
+
+                if (errcode.get(0) != CL10.CL_SUCCESS) {
+                    throw new RuntimeException("Failed to create program: " + errcode.get(0));
                 }
-                
-                // Get first device from context
-                var deviceBuffer = stack.mallocPointer(1);
-                CL10.clGetContextInfo(context, CL10.CL_CONTEXT_DEVICES, deviceBuffer, null);
-                long device = deviceBuffer.get(0);
-                
-                // Build program
-                var devicePointer = stack.mallocPointer(1);
-                devicePointer.put(0, device);
-                
-                int buildResult = CL10.clBuildProgram(program, devicePointer, "", null, 0);
+
+                int buildResult = CL10.clBuildProgram(program, stack.pointers(device), "", null, 0);
                 if (buildResult != CL10.CL_SUCCESS) {
-                    // Get build log
-                    var logSize = stack.mallocPointer(1);
-                    CL10.clGetProgramBuildInfo(program, device, CL10.CL_PROGRAM_BUILD_LOG, (java.nio.ByteBuffer)null, logSize);
-                    var log = stack.malloc((int)logSize.get(0));
-                    CL10.clGetProgramBuildInfo(program, device, CL10.CL_PROGRAM_BUILD_LOG, log, null);
-                    
-                    String errorLog = org.lwjgl.system.MemoryUtil.memUTF8(log);
-                    CL10.clReleaseProgram(program);
+                    String errorLog;
+                    try {
+                        errorLog = buildLog.read(program, device);
+                    } finally {
+                        CL10.clReleaseProgram(program);
+                    }
                     throw new RuntimeException("Program compilation failed:\n" + errorLog);
                 }
-                
+
                 return program;
             }
         }

@@ -10,6 +10,7 @@ import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit tests for OpenCLKernel.
@@ -75,7 +76,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCreateKernel() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("testKernel")) {
             assertNotNull(kernel);
@@ -90,7 +91,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCompileKernel() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd")) {
             assertFalse(kernel.isCompiled());
@@ -103,7 +104,7 @@ class OpenCLKernelTest {
 
     @Test
     void testDoubleCompileThrows() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd")) {
             assertDoesNotThrow(() -> kernel.compile(VECTOR_ADD_KERNEL, "vectorAdd"));
@@ -115,7 +116,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCompileInvalidSourceThrows() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("invalid")) {
             var invalidSource = "__kernel void foo() { invalid_function(); }";
@@ -127,7 +128,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCompileWrongEntryPointThrows() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd")) {
             // Compile with wrong entry point name
@@ -140,7 +141,7 @@ class OpenCLKernelTest {
 
     @Test
     void testSetBufferArg() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd");
              var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY)) {
@@ -154,7 +155,7 @@ class OpenCLKernelTest {
 
     @Test
     void testSetScalarArgs() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("scale")) {
             kernel.compile(SCALE_KERNEL, "scale");
@@ -166,7 +167,7 @@ class OpenCLKernelTest {
 
     @Test
     void testSetArgBeforeCompileThrows() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("test");
              var buffer = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY)) {
@@ -184,7 +185,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecuteVectorAdd() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         int size = 64;
         var a = new float[size];
@@ -224,7 +225,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecuteScale() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         int size = 64;
         var data = new float[size];
@@ -260,7 +261,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecuteBeforeCompileThrows() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("test")) {
             assertThrows(ComputeKernel.KernelExecutionException.class,
@@ -270,7 +271,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecute2D() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd");
              var bufferA = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY);
@@ -292,7 +293,7 @@ class OpenCLKernelTest {
 
     @Test
     void testExecute3D() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("vectorAdd");
              var bufferA = OpenCLBuffer.create(64, OpenCLBuffer.BufferAccess.READ_ONLY);
@@ -316,7 +317,7 @@ class OpenCLKernelTest {
 
     @Test
     void testCloseMarksInvalid() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         var kernel = OpenCLKernel.create("test");
         assertTrue(kernel.isValid());
@@ -327,7 +328,7 @@ class OpenCLKernelTest {
 
     @Test
     void testDoubleCloseIsSafe() {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         var kernel = OpenCLKernel.create("test");
         kernel.close();
@@ -337,7 +338,7 @@ class OpenCLKernelTest {
 
     @Test
     void testOperationsAfterCloseThrow() throws Exception {
-        if (!openCLAvailable) return;
+        assumeTrue(openCLAvailable, "OpenCL not available");
 
         var kernel = OpenCLKernel.create("test");
         kernel.close();
@@ -348,5 +349,42 @@ class OpenCLKernelTest {
                 () -> kernel.execute(64));
         assertThrows(IllegalStateException.class,
                 kernel::finish);
+    }
+
+    // --- Release Tests ---
+
+    private static final class SimulatedError extends Error {
+    }
+
+    @Test
+    void testProgramReleasedWhenReadingTheBuildLogThrowsAnError() {
+        assumeTrue(openCLAvailable, "OpenCL not available");
+
+        var error = new SimulatedError();
+        var whileLive = new int[1];
+        var context = new long[1];
+        try (var kernel = OpenCLKernel.create("broken", (program, device) -> {
+            whileLive[0] = referenceCount(context[0]);
+            throw error;
+        })) {
+            context[0] = OpenCLContext.getInstance().getContext();
+            int before = referenceCount(context[0]);
+
+            var thrown = assertThrows(SimulatedError.class,
+                                      () -> kernel.compile("__kernel void broken( {", "broken"));
+
+            assertSame(error, thrown);
+            assertTrue(whileLive[0] > before, "a live program does not count, so this shows nothing");
+            assertEquals(before, referenceCount(context[0]), "program not released");
+        }
+    }
+
+    private static int referenceCount(long context) {
+        try (var stack = MemoryStack.stackPush()) {
+            var count = stack.mallocInt(1);
+            assertEquals(CL10.CL_SUCCESS,
+                         CL10.clGetContextInfo(context, CL10.CL_CONTEXT_REFERENCE_COUNT, count, null));
+            return count.get(0);
+        }
     }
 }
