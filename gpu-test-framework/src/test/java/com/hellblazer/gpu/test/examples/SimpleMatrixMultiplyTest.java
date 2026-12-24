@@ -141,6 +141,11 @@ public class SimpleMatrixMultiplyTest extends CICompatibleGPUTest {
             CL10.clGetPlatformIDs(platforms, (IntBuffer)null);
             long platform = platforms.get(0);
             
+            // OpenCL without a GPU (a CPU runtime) is a skip, not a failure
+            var numDevices = stack.ints(0);
+            CL10.clGetDeviceIDs(platform, CL10.CL_DEVICE_TYPE_GPU, null, numDevices);
+            assumeTrue(numDevices.get(0) > 0, "no GPU on the first OpenCL platform");
+            
             var devices = stack.mallocPointer(1);
             CL10.clGetDeviceIDs(platform, CL10.CL_DEVICE_TYPE_GPU, devices, (IntBuffer)null);
             long device = devices.get(0);
