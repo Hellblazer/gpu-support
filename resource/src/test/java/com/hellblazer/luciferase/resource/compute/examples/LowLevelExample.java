@@ -23,12 +23,24 @@ import static com.hellblazer.luciferase.resource.compute.opencl.OpenCLBuffer.Buf
 public class LowLevelExample {
 
     public static void main(String[] args) throws Exception {
-        // Check if OpenCL available
-        if (!OpenCLContext.getInstance().isInitialized()) {
-            System.out.println("OpenCL not available");
+        // Acquiring is what initializes OpenCL; it throws, saying why, where there is none to be had
+        var context = OpenCLContext.getInstance();
+        try {
+            context.acquire();
+        } catch (RuntimeException | LinkageError e) {
+            var why = e.getCause() == null ? e : e.getCause();
+            System.out.println("OpenCL not available: " + why.getMessage());
             return;
         }
 
+        try {
+            vectorAddition();
+        } finally {
+            context.release();
+        }
+    }
+
+    private static void vectorAddition() throws Exception {
         System.out.println("OpenCL initialized");
 
         // Load kernel source from resources
@@ -89,9 +101,6 @@ public class LowLevelExample {
             System.out.println("Same b:  " + formatArray(b));
             System.out.println("Result:  " + formatArray(result));
         }
-
-        // Cleanup
-        OpenCLContext.testReset();
     }
 
     private static String formatArray(float[] arr) {
