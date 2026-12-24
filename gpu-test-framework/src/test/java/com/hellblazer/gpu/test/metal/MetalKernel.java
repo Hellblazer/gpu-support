@@ -18,7 +18,7 @@ import static org.lwjgl.system.MemoryUtil.*;
  * <p>arm64 only. The two {@code MTLSize} arguments of the dispatch are structs that arm64 passes by reference;
  * other ABIs pass them differently.
  */
-final class MetalKernel {
+public final class MetalKernel {
 
     private static final int COMMAND_BUFFER_COMPLETED = 4;
 
@@ -28,7 +28,7 @@ final class MetalKernel {
         this.msgSend = msgSend;
     }
 
-    static boolean supported() {
+    public static boolean supported() {
         return Platform.get() == Platform.MACOSX && Platform.getArchitecture() == Platform.Architecture.ARM64;
     }
 
@@ -41,7 +41,7 @@ final class MetalKernel {
      * @param buffers  bound at their position as buffer index; each is copied to the GPU before the run and
      *                 back afterwards
      */
-    static void run(String source, String function, int threads, ByteBuffer... buffers) {
+    public static void run(String source, String function, int threads, ByteBuffer... buffers) {
         var objc = ObjCRuntime.getLibrary();
         var metal = new MetalKernel(objc.getFunctionAddress("objc_msgSend"));
         // a command-line process gets no default device unless CoreGraphics is loaded
