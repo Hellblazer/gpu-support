@@ -56,9 +56,31 @@ class MinimalOpenCLTest {
     }
 
     @Test
-    void testMinimal() {
-        System.out.println("Running minimal test, OpenCL=" + openCLAvailable);
-        assertTrue(true, "Minimal test should pass");
+    void testContextUsesADeviceOfTheDetectedPlatform() {
+        assumeTrue(openCLAvailable, "OpenCL not available");
+
+        var ctx = OpenCLContext.getInstance();
+        ctx.acquire();
+        try (var stack = MemoryStack.stackPush()) {
+            var platform = stack.mallocPointer(1);
+            assertEquals(CL10.CL_SUCCESS, CL10.clGetPlatformIDs(platform, (int[]) null));
+
+            var owner = stack.mallocPointer(1);
+            assertEquals(CL10.CL_SUCCESS,
+                         CL10.clGetDeviceInfo(ctx.getDevice(), CL10.CL_DEVICE_PLATFORM, owner, null));
+            assertEquals(platform.get(0), owner.get(0), "the context's device is on another platform");
+
+            var gpus = stack.mallocInt(1);
+            if (CL10.clGetDeviceIDs(platform.get(0), CL10.CL_DEVICE_TYPE_GPU, null, gpus) == CL10.CL_SUCCESS
+            && gpus.get(0) > 0) {
+                var type = stack.mallocLong(1);
+                assertEquals(CL10.CL_SUCCESS,
+                             CL10.clGetDeviceInfo(ctx.getDevice(), CL10.CL_DEVICE_TYPE, type, null));
+                assertNotEquals(0L, type.get(0) & CL10.CL_DEVICE_TYPE_GPU, "a GPU was there and not taken");
+            }
+        } finally {
+            ctx.release();
+        }
     }
 
     @Test
