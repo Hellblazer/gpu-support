@@ -43,7 +43,8 @@ kernel void ray_traversal(
     Box box = boxes[0]; // Test against single box
     
     float tEntry, tExit;
-    if (ray_box_intersection(ray, box, tEntry, tExit)) {
+    // a hit only where the box's stretch of the ray overlaps the ray's own, tMin to tMax
+    if (ray_box_intersection(ray, box, tEntry, tExit) && max(tEntry, ray.tMin) <= min(tExit, ray.tMax)) {
         results[id].hit = 1;
         results[id].t = max(tEntry, ray.tMin);
         results[id].normal = float3(1.0, 0.0, 0.0);

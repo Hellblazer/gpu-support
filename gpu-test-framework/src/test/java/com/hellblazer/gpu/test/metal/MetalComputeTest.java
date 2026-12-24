@@ -33,45 +33,41 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     
     private static final Logger log = LoggerFactory.getLogger(MetalComputeTest.class);
     
-    private static boolean metalAvailable = false;
-    
+    private static String unavailable;
+
     @BeforeAll
     static void checkMetalAvailability() {
-        // Skip if not on macOS
-        String os = System.getProperty("os.name").toLowerCase();
-        if (!os.contains("mac")) {
-            log.info("Skipping Metal tests - not on macOS");
-            assumeTrue(false, "Metal only available on macOS");
+        unavailable = tryMetal();
+    }
+
+    /** An assumption per test, so that a host without Metal reports each as skipped, with the reason. */
+    @BeforeEach
+    void checkMetalEnabled() {
+        assumeTrue(unavailable == null, unavailable);
+    }
+
+    /** @return why Metal cannot be used here, or null when it can */
+    private static String tryMetal() {
+        if (!System.getProperty("os.name").toLowerCase().contains("mac")) {
+            return "Metal only available on macOS";
         }
-        
-        // Check if running in CI
-        String ci = System.getenv("CI");
-        if ("true".equals(ci)) {
-            log.info("CI environment detected - Metal tests will run in headless mode");
-        }
-        
+
         // Try to initialize bgfx with Metal backend
         try {
             BGFXInit init = metalInit();
             try {
-                if (bgfx_init(init)) {
-                    metalAvailable = true;
-                    log.info("Metal backend initialized successfully via bgfx");
-                    bgfx_shutdown();
-                } else {
-                    log.warn("Failed to initialize Metal backend");
+                if (!bgfx_init(init)) {
+                    return "bgfx did not initialize its Metal backend";
                 }
+                log.info("Metal backend initialized successfully via bgfx");
+                bgfx_shutdown();
+                return null;
             } finally {
                 init.free();
             }
-        } catch (Exception e) {
-            log.warn("Metal initialization failed: {}", e.getMessage());
+        } catch (Exception | LinkageError e) {
+            return "Metal initialization failed: " + e.getMessage();
         }
-    }
-    
-    @BeforeEach
-    void checkMetalEnabled() {
-        assumeTrue(metalAvailable, "Metal backend not available");
     }
     
     @Test
@@ -96,7 +92,7 @@ public class MetalComputeTest extends CICompatibleGPUTest {
 
     @Test
     public void testMetalComputeShader() {
-        assumeTrue(MetalKernel.supported(), "the Metal runner is arm64 only");
+        assumeTrue(MetalKernel.supported(), "the Metal kernel runner needs macOS on arm64");
         int elements = 1024;
         ByteBuffer a = MemoryUtil.memAlloc(elements * Float.BYTES);
         ByteBuffer b = MemoryUtil.memAlloc(elements * Float.BYTES);
@@ -128,12 +124,16 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     private static final float[] BOX_MIN = { -1.0f, -2.0f, -0.5f };
     private static final float[] BOX_MAX = { 1.5f, 1.0f, 2.0f };
     private static final float   T_MIN   = 0.001f;
+    private static final float   T_MAX   = 100.0f;
+
+    private static final int SEEDED  = 1024;
+    private static final int LIMITED = 128; // of each of the three kinds added after the seeded rays
 
     /** The ray-box kernel against the same slab test on the CPU, over seeded rays. */
     @Test
     public void testMetalRayTraversal() {
-        assumeTrue(MetalKernel.supported(), "the Metal runner is arm64 only");
-        var rays = seededRays(1024);
+        assumeTrue(MetalKernel.supported(), "the Metal kernel runner needs macOS on arm64");
+        var rays = rays();
         ByteBuffer rayBuffer = MemoryUtil.memCalloc(rays.length * RAY_BYTES);
         ByteBuffer box = MemoryUtil.memCalloc(BOX_BYTES);
         ByteBuffer results = MemoryUtil.memCalloc(rays.length * RESULT_BYTES);
@@ -148,8 +148,8 @@ public class MetalComputeTest extends CICompatibleGPUTest {
                     rayBuffer.putFloat(at + axis * Float.BYTES, rays[i][axis]);
                     rayBuffer.putFloat(at + 16 + axis * Float.BYTES, rays[i][3 + axis]);
                 }
-                rayBuffer.putFloat(at + 32, T_MIN);
-                rayBuffer.putFloat(at + 36, 100.0f);
+                rayBuffer.putFloat(at + 32, rays[i][6]);
+                rayBuffer.putFloat(at + 36, rays[i][7]);
             }
 
             MetalKernel.run(KernelResourceLoader.loadKernel("shaders/metal_ray_traversal.metal"), "ray_traversal",
@@ -157,13 +157,19 @@ public class MetalComputeTest extends CICompatibleGPUTest {
 
             int hits = 0;
             for (int i = 0; i < rays.length; i++) {
+                // the box's stretch of the ray and the ray's own have to overlap
                 var slab = slab(rays[i]);
-                boolean expected = slab[0] <= slab[1] && slab[1] >= 0;
+                float near = Math.max(slab[0], rays[i][6]);
+                boolean expected = near <= Math.min(slab[1], rays[i][7]);
+                if (i >= SEEDED) {
+                    // by construction, whatever the line above says: beyond tMax, before tMin, then ending inside
+                    assertEquals(i >= SEEDED + 2 * LIMITED, expected, "reference for ray " + i);
+                }
                 int at = i * RESULT_BYTES;
                 assertEquals(expected ? 1 : 0, results.getInt(at), "hit of ray " + i);
                 if (expected) {
                     hits++;
-                    assertEquals(Math.max(slab[0], T_MIN), results.getFloat(at + 4), 1e-3f, "t of ray " + i);
+                    assertEquals(near, results.getFloat(at + 4), 1e-3f, "t of ray " + i);
                 } else {
                     assertEquals(1e30f, results.getFloat(at + 4), "t of ray " + i);
                 }
@@ -182,16 +188,18 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     }
 
     /**
-     * Rays as origin then direction. Ones that graze the box or run nearly along an axis are left out: there
-     * the GPU's fast math and the CPU may differ.
+     * Rays as origin, direction, tMin, tMax. {@code SEEDED} of them run from {@code T_MIN} to {@code T_MAX}.
+     * Then some of those that hit come again with other limits: {@code tMax} short of the box, {@code tMin}
+     * past it, and {@code tMax} inside it. Ones that graze the box or run nearly along an axis are left out:
+     * there the GPU's fast math and the CPU may differ.
      */
-    private static float[][] seededRays(int count) {
-        var rays = new float[count][];
-        rays[0] = new float[] { -5.0f, 0.1f, 0.2f, 1.0f, 0.01f, 0.01f };
-        rays[1] = new float[] { -5.0f, 0.1f, 0.2f, -1.0f, 0.01f, 0.01f };
+    private static float[][] rays() {
+        var rays = new float[SEEDED + 3 * LIMITED][];
+        rays[0] = new float[] { -5.0f, 0.1f, 0.2f, 1.0f, 0.01f, 0.01f, T_MIN, T_MAX };
+        rays[1] = new float[] { -5.0f, 0.1f, 0.2f, -1.0f, 0.01f, 0.01f, T_MIN, T_MAX };
         var random = new Random(42);
-        for (int i = 2; i < count; ) {
-            var ray = new float[6];
+        for (int i = 2; i < SEEDED; ) {
+            var ray = new float[] { 0, 0, 0, 0, 0, 0, T_MIN, T_MAX };
             for (int axis = 0; axis < 3; axis++) {
                 ray[axis] = random.nextFloat() * 10 - 5;
                 ray[3 + axis] = random.nextFloat() * 6 - 3 - ray[axis];
@@ -202,6 +210,24 @@ public class MetalComputeTest extends CICompatibleGPUTest {
                 continue;
             }
             rays[i++] = ray;
+        }
+        int limited = 0;
+        for (int i = 2; limited < LIMITED; i++) {
+            var slab = slab(rays[i]);
+            if (slab[0] < 0.1f || slab[1] - slab[0] < 0.02f) {
+                continue; // not a hit well in front of the origin
+            }
+            var beyond = rays[i].clone();
+            beyond[7] = slab[0] * (0.25f + 0.5f * random.nextFloat());
+            var before = rays[i].clone();
+            before[6] = slab[1] * (1.25f + random.nextFloat());
+            before[7] = before[6] * 2;
+            var inside = rays[i].clone();
+            inside[7] = (slab[0] + slab[1]) / 2;
+            rays[SEEDED + limited] = beyond;
+            rays[SEEDED + LIMITED + limited] = before;
+            rays[SEEDED + 2 * LIMITED + limited] = inside;
+            limited++;
         }
         return rays;
     }
@@ -227,7 +253,7 @@ public class MetalComputeTest extends CICompatibleGPUTest {
     @Tag("performance")
     @Test
     public void testMetalPerformance() {
-        assumeTrue(MetalKernel.supported(), "the Metal runner is arm64 only");
+        assumeTrue(MetalKernel.supported(), "the Metal kernel runner needs macOS on arm64");
         int elements = 1 << 20;
         ByteBuffer a = MemoryUtil.memCalloc(elements * Float.BYTES);
         ByteBuffer b = MemoryUtil.memCalloc(elements * Float.BYTES);
