@@ -2,9 +2,14 @@
 // Port of GLSL compute shader for CI-compatible testing
 
 // Structure definitions matching CUDA reference (UNIFIED)
+// OctreeNode is ESVODataStructures.OctreeNode, 32 bytes
 typedef struct {
     int childDescriptor;  // [childptr(14)|far(1)|childmask(8)|leafmask(8)]
     int contourData;      // [contour_ptr(24)|contour_mask(8)]
+    float minValue;
+    float maxValue;
+    int attributes;       // 0 for an empty voxel
+    int padding[3];
 } OctreeNode;
 
 typedef struct {
@@ -63,12 +68,11 @@ float3 getChildOffset(int childIndex) {
     return offset;
 }
 
-bool rayBoxIntersection(float3 rayOrigin, float3 rayDir,
-                        float3 boxMin, float3 boxMax,
+bool rayBoxIntersection(Ray ray, float3 boxMin, float3 boxMax,
                         float* tEntry, float* tExit) {
-    float3 invDir = 1.0f / rayDir;
-    float3 t0 = (boxMin - rayOrigin) * invDir;
-    float3 t1 = (boxMax - rayOrigin) * invDir;
+    float3 invDir = 1.0f / ray.direction;
+    float3 t0 = (boxMin - ray.origin) * invDir;
+    float3 t1 = (boxMax - ray.origin) * invDir;
     
     float3 tMin = min(t0, t1);
     float3 tMax = max(t0, t1);
@@ -76,7 +80,8 @@ bool rayBoxIntersection(float3 rayOrigin, float3 rayDir,
     *tEntry = max(max(tMin.x, tMin.y), tMin.z);
     *tExit = min(min(tMax.x, tMax.y), tMax.z);
     
-    return *tEntry <= *tExit && *tExit >= 0.0f;
+    // a hit only where the box's stretch of the ray overlaps the ray's own, tMin to tMax
+    return *tEntry <= *tExit && *tExit >= 0.0f && max(*tEntry, ray.tMin) <= min(*tExit, ray.tMax);
 }
 
 // Main ray traversal kernel
@@ -111,7 +116,7 @@ __kernel void esvo_raycast(
     float3 boxMax = params->rootOrigin + params->rootSize;
     float tEntry, tExit;
     
-    if (!rayBoxIntersection(ray.origin, ray.direction, boxMin, boxMax, &tEntry, &tExit)) {
+    if (!rayBoxIntersection(ray, boxMin, boxMax, &tEntry, &tExit)) {
         results[rayId] = result;
         return;
     }
@@ -192,15 +197,14 @@ __kernel void esvo_raycast(
                 float3 childMax = childMin + childSize;
                 
                 float childTEntry, childTExit;
-                if (rayBoxIntersection(ray.origin, ray.direction, 
-                                     childMin, childMax, 
-                                     &childTEntry, &childTExit)) {
+                if (rayBoxIntersection(ray, childMin, childMax,
+                                       &childTEntry, &childTExit)) {
                     
                     // Only process if potentially closer than current result
                     if (childTEntry < result.t && stackPtr < 31) {
                         // CUDA reference sparse indexing: parent_ptr + popcount(child_masks & ((1 << childIdx) - 1))
-                        int childMask = (current.node.childDescriptor >> 8) & 0xFF;
-                        int childPtr = (current.node.childDescriptor >> 17) & 0x3FFF;
+                        int childMask = (node.childDescriptor >> 8) & 0xFF;
+                        int childPtr = (node.childDescriptor >> 17) & 0x3FFF;
                         int popCount = popcount(childMask & ((1 << childIdx) - 1));
                         int childNodeIndex = childPtr + popCount;
                         
@@ -254,7 +258,7 @@ __kernel void esvo_shadow_ray(
     float3 boxMax = params->rootOrigin + params->rootSize;
     float tEntry, tExit;
     
-    if (!rayBoxIntersection(ray.origin, ray.direction, boxMin, boxMax, &tEntry, &tExit)) {
+    if (!rayBoxIntersection(ray, boxMin, boxMax, &tEntry, &tExit)) {
         visibility[rayId] = 1;  // No intersection with scene
         return;
     }
