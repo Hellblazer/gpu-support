@@ -4,6 +4,7 @@ import com.hellblazer.luciferase.resource.ProgramSource;
 import com.hellblazer.luciferase.resource.opengl.ShaderResource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL20;
@@ -28,18 +29,33 @@ class ProgramSourceGLTest {
 
     private static boolean initialized;
     private static long    window;
+    private static String  unavailable;
 
     @BeforeAll
     static void createContext() {
-        assumeTrue(Platform.get() != Platform.MACOSX
-                   || "1".equals(System.getenv("JAVA_STARTED_ON_FIRST_THREAD_" + ProcessHandle.current().pid())),
-                   "macOS needs -XstartOnFirstThread for an OpenGL context");
+        unavailable = tryToCreateContext();
+    }
+
+    /** An assumption per test, so that a host without a context reports each as skipped. */
+    @BeforeEach
+    void requireContext() {
+        assumeTrue(unavailable == null, unavailable);
+    }
+
+    /** @return why there is no context, or null when there is one */
+    private static String tryToCreateContext() {
+        if (Platform.get() == Platform.MACOSX
+        && !"1".equals(System.getenv("JAVA_STARTED_ON_FIRST_THREAD_" + ProcessHandle.current().pid()))) {
+            return "macOS needs -XstartOnFirstThread for an OpenGL context";
+        }
         try {
             initialized = glfwInit();
         } catch (LinkageError | IllegalStateException e) {
-            assumeTrue(false, "GLFW not available: " + e.getMessage());
+            return "GLFW not available: " + e.getMessage();
         }
-        assumeTrue(initialized, "GLFW does not initialize here (no display?)");
+        if (!initialized) {
+            return "GLFW does not initialize here (no display?)";
+        }
         glfwDefaultWindowHints();
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
@@ -47,9 +63,12 @@ class ProgramSourceGLTest {
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
         window = glfwCreateWindow(16, 16, "ProgramSourceGLTest", 0, 0);
-        assumeTrue(window != 0, "no OpenGL 4.1 core context");
+        if (window == 0) {
+            return "no OpenGL 4.1 core context";
+        }
         glfwMakeContextCurrent(window);
         GL.createCapabilities();
+        return null;
     }
 
     @AfterAll
