@@ -6,6 +6,7 @@ import com.hellblazer.luciferase.resource.compute.GPUBackend;
 import com.hellblazer.luciferase.resource.compute.GPUBuffer;
 import com.hellblazer.luciferase.resource.opencl.CLBuildLog;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opencl.CL10;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,6 +53,7 @@ public class OpenCLKernel implements ComputeKernel {
     private final AtomicBoolean compiled = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Map<Integer, BufferBinding> bufferBindings = new HashMap<>();
+    private final ArgSetter argSetter;
 
     /**
      * Create a new OpenCL kernel.
@@ -75,7 +77,8 @@ public class OpenCLKernel implements ComputeKernel {
                 ctx.getContext(),
                 ctx.getCommandQueue(),
                 ctx.getDevice(),
-                buildLogReader
+                buildLogReader,
+                CL10::nclSetKernelArg
         );
     }
 
@@ -87,13 +90,30 @@ public class OpenCLKernel implements ComputeKernel {
 
     private final BuildLogReader buildLogReader;
 
-    private OpenCLKernel(String name, long context, long commandQueue, long device, BuildLogReader buildLogReader) {
+    /** {@code clSetKernelArg} as the driver sees it: a byte count and the address of the value. */
+    @FunctionalInterface
+    interface ArgSetter {
+        int set(long kernel, int index, long sizeInBytes, long valueAddress);
+    }
+
+    private OpenCLKernel(String name, long context, long commandQueue, long device, BuildLogReader buildLogReader,
+                         ArgSetter argSetter) {
         this.buildLogReader = buildLogReader;
+        this.argSetter = argSetter;
         this.name = name;
         this.context = context;
         this.commandQueue = commandQueue;
         this.device = device;
         log.debug("Created OpenCL kernel: {}", name);
+    }
+
+    /**
+     * A kernel that counts as compiled and has no context, so that a test without a device can read what a setter hands
+     * to the driver. It is good for the setters that go through {@code argSetter} and for nothing else.
+     */
+    OpenCLKernel(String name, ArgSetter argSetter) {
+        this(name, NULL, NULL, NULL, CLBuildLog::read, argSetter);
+        compiled.set(true);
     }
 
     @Override
@@ -284,7 +304,7 @@ public class OpenCLKernel implements ComputeKernel {
      * Set a float3 vector argument.
      *
      * <p>Passes a 3-component float vector to the kernel. Useful for
-     * scene bounds, positions, directions, etc.
+     * scene bounds, positions, directions, etc. The driver is given 16 bytes, the size of a {@code float3}.
      *
      * @param index Argument index
      * @param x     X component
@@ -297,13 +317,11 @@ public class OpenCLKernel implements ComputeKernel {
         checkCompiled();
 
         try (var stack = stackPush()) {
-            var buffer = stack.mallocFloat(3);
-            buffer.put(0, x);
-            buffer.put(1, y);
-            buffer.put(2, z);
+            // a float3 has the size of a float4 (OpenCL C, "Alignment of Types"): the fourth float is padding
+            var value = stack.floats(x, y, z, 0f);
             try {
                 checkCLError(
-                        clSetKernelArg(kernel, index, buffer),
+                        argSetter.set(kernel, index, (long) value.remaining() * Float.BYTES, memAddress(value)),
                         "Failed to set float3 argument " + index
                 );
             } catch (KernelCompilationException e) {
