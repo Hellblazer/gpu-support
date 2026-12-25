@@ -174,8 +174,9 @@ class OpenCLKernelTest {
     }
 
     /**
-     * The three components reach the kernel. setFloat3Arg throws if the driver refuses the argument, and the output
-     * starts at -1, so a kernel that did not run, or saw the components in another order, fails.
+     * A values test: the three components reach the kernel in order. The output starts at -1, so a kernel that did not
+     * run, or saw the components in another order, fails. It does not check the argument's size: Apple's driver on the
+     * M4 Max tested did not refuse 8 or 12 bytes. {@link OpenCLKernelFloat3ArgTest} checks the size.
      */
     @Test
     void testFloat3ArgReachesTheKernel() throws Exception {

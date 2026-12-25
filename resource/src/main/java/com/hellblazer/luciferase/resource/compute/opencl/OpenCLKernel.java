@@ -53,6 +53,7 @@ public class OpenCLKernel implements ComputeKernel {
     private final AtomicBoolean compiled = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Map<Integer, BufferBinding> bufferBindings = new HashMap<>();
+    private final ArgSetter argSetter;
 
     /**
      * Create a new OpenCL kernel.
@@ -76,7 +77,8 @@ public class OpenCLKernel implements ComputeKernel {
                 ctx.getContext(),
                 ctx.getCommandQueue(),
                 ctx.getDevice(),
-                buildLogReader
+                buildLogReader,
+                CL10::nclSetKernelArg
         );
     }
 
@@ -88,13 +90,30 @@ public class OpenCLKernel implements ComputeKernel {
 
     private final BuildLogReader buildLogReader;
 
-    private OpenCLKernel(String name, long context, long commandQueue, long device, BuildLogReader buildLogReader) {
+    /** {@code clSetKernelArg} as the driver sees it: a byte count and the address of the value. */
+    @FunctionalInterface
+    interface ArgSetter {
+        int set(long kernel, int index, long sizeInBytes, long valueAddress);
+    }
+
+    private OpenCLKernel(String name, long context, long commandQueue, long device, BuildLogReader buildLogReader,
+                         ArgSetter argSetter) {
         this.buildLogReader = buildLogReader;
+        this.argSetter = argSetter;
         this.name = name;
         this.context = context;
         this.commandQueue = commandQueue;
         this.device = device;
         log.debug("Created OpenCL kernel: {}", name);
+    }
+
+    /**
+     * A kernel that counts as compiled and has no context, so that a test without a device can read what a setter hands
+     * to the driver. It is good for the setters that go through {@code argSetter} and for nothing else.
+     */
+    OpenCLKernel(String name, ArgSetter argSetter) {
+        this(name, NULL, NULL, NULL, CLBuildLog::read, argSetter);
+        compiled.set(true);
     }
 
     @Override
@@ -297,27 +316,17 @@ public class OpenCLKernel implements ComputeKernel {
         checkNotClosed();
         checkCompiled();
 
-        try {
-            checkCLError(
-                    setFloat3(CL10::nclSetKernelArg, kernel, index, x, y, z),
-                    "Failed to set float3 argument " + index
-            );
-        } catch (KernelCompilationException e) {
-            throw new RuntimeException(e);  // Convert to unchecked for setter
-        }
-    }
-
-    /** {@code clSetKernelArg} as the driver sees it: a byte count and the address of the value. */
-    @FunctionalInterface
-    interface ArgSetter {
-        int set(long kernel, int index, long sizeInBytes, long valueAddress);
-    }
-
-    static int setFloat3(ArgSetter setter, long kernel, int index, float x, float y, float z) {
         try (var stack = stackPush()) {
             // a float3 has the size of a float4 (OpenCL C, "Alignment of Types"): the fourth float is padding
             var value = stack.floats(x, y, z, 0f);
-            return setter.set(kernel, index, (long) value.remaining() * Float.BYTES, memAddress(value));
+            try {
+                checkCLError(
+                        argSetter.set(kernel, index, (long) value.remaining() * Float.BYTES, memAddress(value)),
+                        "Failed to set float3 argument " + index
+                );
+            } catch (KernelCompilationException e) {
+                throw new RuntimeException(e);  // Convert to unchecked for setter
+            }
         }
     }
 
