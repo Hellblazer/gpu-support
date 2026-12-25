@@ -1,6 +1,7 @@
 package com.hellblazer.luciferase.gpu.test.opengl;
 
 import com.hellblazer.luciferase.resource.ProgramSource;
+import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.lwjgl.glfw.GLFW;
@@ -33,6 +34,8 @@ public abstract class GLComputeHeadlessTest {
     
     private static final Logger log = LoggerFactory.getLogger(GLComputeHeadlessTest.class);
     
+    private static final String NO_CONTEXT = "no OpenGL 4.3 compute context";
+
     protected long window;
     protected boolean glInitialized = false;
     protected static boolean gpuAvailable = false;
@@ -96,6 +99,7 @@ public abstract class GLComputeHeadlessTest {
         } catch (Exception e) {
             log.warn("Failed to initialize OpenGL: {}", e.getMessage());
             gpuAvailable = false;
+            DeviceRequirement.require(false, NO_CONTEXT + ": " + e.getMessage());
         }
     }
     
@@ -114,7 +118,8 @@ public abstract class GLComputeHeadlessTest {
         }
     }
     
-    private void initializeOpenGL() {
+    /** Makes the context current, or throws; a test of this class overrides it to have it fail. */
+    void initializeOpenGL() {
         // Configure for headless operation
         if (Platform.get() == Platform.MACOSX) {
             Configuration.GLFW_CHECK_THREAD0.set(false);
@@ -283,13 +288,11 @@ public abstract class GLComputeHeadlessTest {
     }
     
     /**
-     * Executes a test with GPU context if available.
+     * Executes a test with GPU context if available; with none the test is skipped, or with
+     * {@code -Dgpu.test.required=true} fails.
      */
     protected void withGPU(Consumer<GLContext> test) {
-        if (!gpuAvailable) {
-            log.debug("Skipping test - no GPU available");
-            return;
-        }
+        DeviceRequirement.assumeDevice(gpuAvailable, NO_CONTEXT);
 
         GLContext context = new GLContext();
         test.accept(context);

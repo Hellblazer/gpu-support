@@ -24,7 +24,26 @@
     
     <!-- LWJGL native platform detection is handled by parent POM profiles -->
 
+    <properties>
+        <gpu.test.jvmFlags/>
+        <!-- wall-clock bounds run only when this is overridden, e.g. -Dgpu.test.excludedGroups=none -->
+        <gpu.test.excludedGroups>performance</gpu.test.excludedGroups>
+    </properties>
+
     <profiles>
+        <!-- GLFW needs the process's first thread on macOS; without it the OpenGL tests are skipped -->
+        <profile>
+            <id>macos-first-thread</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                </os>
+            </activation>
+            <properties>
+                <gpu.test.jvmFlags>-XstartOnFirstThread</gpu.test.jvmFlags>
+            </properties>
+        </profile>
+
         <!-- GPU Testing Profile -->
         <profile>
             <id>gpu-tests</id>
@@ -44,7 +63,7 @@
                                 <include>**/*OpenCLValidatorTest.java</include>
                                 <include>**/*CrossValidationTest.java</include>
                             </includes>
-                            <argLine>-Xmx1024m -Xms512m --add-modules jdk.incubator.vector -Djava.awt.headless=true --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+                            <argLine>-Xmx1024m -Xms512m --add-modules jdk.incubator.vector -Djava.awt.headless=true --add-opens java.base/java.lang=ALL-UNNAMED ${gpu.test.jvmFlags}</argLine>
                         </configuration>
                     </plugin>
                 </plugins>
@@ -69,7 +88,7 @@
                                 <include>**/testPerformance*.java</include>
                                 <include>**/testBenchmark*.java</include>
                             </includes>
-                            <argLine>-Xmx2048m -Xms1024m --add-modules jdk.incubator.vector -Djava.awt.headless=true --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+                            <argLine>-Xmx2048m -Xms1024m --add-modules jdk.incubator.vector -Djava.awt.headless=true --add-opens java.base/java.lang=ALL-UNNAMED ${gpu.test.jvmFlags}</argLine>
                         </configuration>
                     </plugin>
                 </plugins>
@@ -213,8 +232,9 @@
                         <include>**/*Tests.java</include>
                     </includes>
                     <!-- <groups>framework</groups> Run framework tests by default -->
+                    <excludedGroups>${gpu.test.excludedGroups}</excludedGroups>
                     <!-- Use parent configuration for JVM arguments and add GPU-specific settings -->
-                    <argLine>-Xmx512m -Xms256m --add-modules jdk.incubator.vector -Djava.awt.headless=true</argLine>
+                    <argLine>-Xmx512m -Xms256m --add-modules jdk.incubator.vector -Djava.awt.headless=true ${gpu.test.jvmFlags}</argLine>
                 </configuration>
             </plugin>
             
@@ -232,7 +252,8 @@
                         <include>**/*IT.java</include>
                         <include>**/*IntegrationTest.java</include>
                     </includes>
-                    <argLine>-Xmx512m -Xms256m --add-modules jdk.incubator.vector -Djava.awt.headless=true</argLine>
+                    <excludedGroups>${gpu.test.excludedGroups}</excludedGroups>
+                    <argLine>-Xmx512m -Xms256m --add-modules jdk.incubator.vector -Djava.awt.headless=true ${gpu.test.jvmFlags}</argLine>
                 </configuration>
                 <executions>
                     <execution>

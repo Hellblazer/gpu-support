@@ -1,5 +1,6 @@
 package com.hellblazer.luciferase.resource.compute;
 
+import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,8 +17,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Stress and edge case tests for ComputeService.
@@ -42,6 +43,13 @@ class ComputeServiceStressTest {
         }
     }
 
+    /** Where OpenCL is present the device must have done the work: the CPU fallback computes the same values. */
+    private void assertRanWhereItShould() {
+        DeviceRequirement.require(openCLAvailable, "OpenCL not available");
+        assertEquals(openCLAvailable ? GPUBackend.OPENCL : GPUBackend.CPU_FALLBACK, compute.lastBackend(),
+                     "what computed the result");
+    }
+
     @BeforeEach
     void setUp() {
         ComputeService.testReset();
@@ -61,6 +69,7 @@ class ComputeServiceStressTest {
         float[] b = {8.0f};
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertEquals(1, result.length);
         assertEquals(50.0f, result[0], 0.0001f);
@@ -74,6 +83,8 @@ class ComputeServiceStressTest {
         float[] result = compute.vectorAdd(a, b);
 
         assertEquals(0, result.length);
+        // there is nothing to hand a device
+        assertEquals(GPUBackend.CPU_FALLBACK, compute.lastBackend());
     }
 
     @Test
@@ -83,6 +94,7 @@ class ComputeServiceStressTest {
         float[] b = {7.0f, 6.0f, 5.0f, 4.0f, 3.0f, 2.0f, 1.0f};
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertEquals(7, result.length);
         for (float v : result) {
@@ -102,6 +114,7 @@ class ComputeServiceStressTest {
         }
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertEquals(size, result.length);
         for (int i = 0; i < size; i++) {
@@ -116,6 +129,7 @@ class ComputeServiceStressTest {
 
         // When alpha is 0, result should equal y
         float[] result = compute.saxpy(0.0f, x, y);
+        assertRanWhereItShould();
 
         assertArrayEquals(y, result, 0.0001f);
     }
@@ -127,6 +141,7 @@ class ComputeServiceStressTest {
 
         // result = -2 * x + y
         float[] result = compute.saxpy(-2.0f, x, y);
+        assertRanWhereItShould();
 
         assertArrayEquals(new float[]{8.0f, 6.0f, 4.0f, 2.0f}, result, 0.0001f);
     }
@@ -136,6 +151,7 @@ class ComputeServiceStressTest {
         float[] data = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
 
         float[] result = compute.scale(data, 0.0f);
+        assertRanWhereItShould();
 
         for (float v : result) {
             assertEquals(0.0f, v, 0.0001f);
@@ -147,6 +163,7 @@ class ComputeServiceStressTest {
         float[] data = {1.0f, -2.0f, 3.0f, -4.0f};
 
         float[] result = compute.scale(data, -1.0f);
+        assertRanWhereItShould();
 
         assertArrayEquals(new float[]{-1.0f, 2.0f, -3.0f, 4.0f}, result, 0.0001f);
     }
@@ -192,7 +209,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testVectorAdd_LargeArray_PowerOf2() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 1 << 20; // 1 million elements
         float[] a = new float[size];
@@ -204,6 +221,7 @@ class ComputeServiceStressTest {
         }
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertEquals(size, result.length);
         // Spot check
@@ -214,7 +232,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testSaxpy_LargeArray() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 500_000;
         float[] x = new float[size];
@@ -226,6 +244,7 @@ class ComputeServiceStressTest {
         }
 
         float[] result = compute.saxpy(2.0f, x, y);
+        assertRanWhereItShould();
 
         // Spot check: result[i] = 2 * (i * 0.001) + 100
         assertEquals(100.0f, result[0], 0.0001f);
@@ -241,6 +260,7 @@ class ComputeServiceStressTest {
         float[] b = {4e-7f, 5e-7f, 6e-7f};
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertEquals(5e-7f, result[0], 1e-12f);
         assertEquals(7e-7f, result[1], 1e-12f);
@@ -253,6 +273,7 @@ class ComputeServiceStressTest {
         float[] b = {3e30f, 4e30f};
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertEquals(4e30f, result[0], 1e25f);
         assertEquals(6e30f, result[1], 1e25f);
@@ -265,6 +286,7 @@ class ComputeServiceStressTest {
         float[] b = {1.0f, 1.0f};
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         // Large + small: the small value is lost due to float precision
         assertEquals(1e20f, result[0], 1e15f);
@@ -305,7 +327,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testConcurrentOperations() throws InterruptedException {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int threadCount = 4;
         int opsPerThread = 10;
@@ -315,9 +337,10 @@ class ComputeServiceStressTest {
         var executor = Executors.newFixedThreadPool(threadCount);
         try {
             for (int t = 0; t < threadCount; t++) {
+                var seed = t;
                 executor.submit(() -> {
                     try {
-                        var rand = new Random();
+                        var rand = new Random(seed);
                         for (int i = 0; i < opsPerThread; i++) {
                             int size = 100 + rand.nextInt(900);
                             float[] a = new float[size];
@@ -327,11 +350,12 @@ class ComputeServiceStressTest {
                                 b[j] = rand.nextFloat();
                             }
 
-                            // Just ensure no exceptions
+                            // lastBackend() is this thread's own
                             float[] result = compute.vectorAdd(a, b);
+                            assertRanWhereItShould();
                             assertEquals(size, result.length);
                         }
-                    } catch (Exception e) {
+                    } catch (Exception | AssertionError e) {
                         e.printStackTrace();
                         errors.incrementAndGet();
                     } finally {
@@ -351,7 +375,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testRepeatedOperations_NoMemoryLeak() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Run many operations to check for memory leaks
         int iterations = 100;
@@ -365,6 +389,7 @@ class ComputeServiceStressTest {
 
         for (int i = 0; i < iterations; i++) {
             float[] result = compute.vectorAdd(a, b);
+            assertRanWhereItShould();
             assertEquals(10_000, result.length);
         }
         // If we get here without OOM, we're good
@@ -372,7 +397,7 @@ class ComputeServiceStressTest {
 
     @Test
     void testCustomOperation_ResourceCleanup() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         String source = """
             __kernel void add(__global const float* a,

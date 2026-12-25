@@ -2,9 +2,10 @@ package com.hellblazer.luciferase.gpu.test;
 
 import org.junit.jupiter.api.Test;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.lwjgl.opencl.CL10.CL_DEVICE_TYPE_ALL;
 
 /**
@@ -32,15 +33,24 @@ class VectorAdditionGPUTest extends CICompatibleGPUTest {
         assertEquals("OpenCL error: CL_BUILD_PROGRAM_FAILURE (0xFFFFFFF5)", failure.getMessage());
     }
 
+    /** An error from the device query is not "no device", which the callers skip on. */
+    @Test
+    void aDeviceQueryThatFailsIsNotAnEmptyList() {
+        var platform = realPlatform();
+
+        var failure = assertThrows(RuntimeException.class, () -> discoverDevices(platform, 0L));
+
+        // which error depends on the driver: Apple answers CL_INVALID_VALUE, the specification CL_INVALID_DEVICE_TYPE
+        assertTrue(failure.getMessage().startsWith("OpenCL error: CL_INVALID_"), failure.getMessage());
+    }
+
     private long realPlatform() {
-        var platform = discoverPlatforms().get(0);
-        assumeFalse(MockPlatform.isMockPlatform(platform), "no real OpenCL platform");
-        return platform.platformId();
+        return realPlatforms().get(0).platformId();
     }
 
     private long device(long platform) {
         var devices = discoverDevices(platform, CL_DEVICE_TYPE_ALL);
-        assumeFalse(devices.isEmpty(), "no OpenCL device");
+        assumeDevice(!devices.isEmpty(), "no OpenCL device");
         return devices.get(0).deviceId();
     }
 }

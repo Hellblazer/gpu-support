@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 
@@ -88,7 +89,7 @@ class CLBufferHandleTest {
 
     @BeforeEach
     void setUp() {
-        Assumptions.assumeTrue(openCLAvailable, "OpenCL required for this test");
+        assumeDevice(openCLAvailable, "OpenCL required for this test");
     }
 
     @Nested

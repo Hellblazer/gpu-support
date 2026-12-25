@@ -343,11 +343,26 @@ Native libraries are automatically selected by Maven based on your platform.
 
 ### CI/CD Behavior
 
-In CI environments without GPU drivers:
-- Resource module: 21 OpenCL tests skip gracefully
-- GPU Test Framework: All GPU-dependent tests skip
-- Mock Platform: Automatically used for testing framework logic
-- Build Status: Succeeds with informative skip messages
+CI has no device. The device tests are skipped there, and the build stays green, so it does not catch a
+regression on a GPU path. Only a run on a GPU host does.
+
+### On a GPU Host
+
+```bash
+env -u CI -u GITHUB_ACTIONS -u JENKINS_URL -u GITLAB_CI -u TRAVIS -u CIRCLECI \
+    ./mvnw clean verify -Dgpu.test.required=true
+```
+
+Without the switch, a test that finds no device is skipped, and some compute on the CPU and pass. With
+`-Dgpu.test.required=true` those are failures: the host is expected to have OpenCL with a device, an OpenGL
+context (a display) and, on macOS, Metal. Tests for another platform are still skipped. The CI variables have
+to be unset because the device test classes are disabled by annotation when `CI=true`.
+
+Wall-clock bounds are tagged `performance` and left out of both runs above; `-Dgpu.test.excludedGroups=none`
+includes them.
+
+A test of your own gets the same behaviour from
+`com.hellblazer.luciferase.resource.testing.DeviceRequirement`, or by extending `CICompatibleGPUTest`.
 
 ### Expected Warnings
 

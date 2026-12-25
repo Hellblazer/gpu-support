@@ -1,17 +1,16 @@
 package com.hellblazer.luciferase.gpu.test.opencl;
 
 import com.hellblazer.luciferase.gpu.test.CICompatibleGPUTest;
-import com.hellblazer.luciferase.gpu.test.MockPlatform;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryStack;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.lwjgl.opencl.CL10.*;
 
 /**
@@ -97,10 +96,9 @@ class ESVOCompileProgramGPUTest extends CICompatibleGPUTest {
     private record PlatformAndDevice(long platform, long device) {}
 
     private PlatformAndDevice firstPlatformAndDevice() {
-        var platform = discoverPlatforms().get(0);
-        assumeFalse(MockPlatform.isMockPlatform(platform), "no real OpenCL platform");
+        var platform = realPlatforms().get(0);
         var devices = discoverDevices(platform.platformId(), CL_DEVICE_TYPE_ALL);
-        assumeFalse(devices.isEmpty(), "no OpenCL device");
+        assumeDevice(!devices.isEmpty(), "no OpenCL device");
         assertFalse(devices.get(0).name().contains("\0"), "device name holds the terminator");
         return new PlatformAndDevice(platform.platformId(), devices.get(0).deviceId());
     }

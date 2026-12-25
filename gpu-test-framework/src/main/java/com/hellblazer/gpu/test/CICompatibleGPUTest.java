@@ -5,7 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 
 /**
  * CI-compatible base class for GPU tests that gracefully handles environments 
@@ -39,7 +39,7 @@ public abstract class CICompatibleGPUTest extends GPUComputeHeadlessTest {
     
     @BeforeEach
     void ensureOpenCLAvailable() {
-        assumeTrue(openCLAvailable, "OpenCL not available - skipping GPU test");
+        assumeDevice(openCLAvailable, "OpenCL not available - skipping GPU test");
     }
     
     /**

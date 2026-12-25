@@ -9,6 +9,7 @@ import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.lwjgl.opencl.CL11.*;
 import static org.lwjgl.system.MemoryStack.*;
 import static org.lwjgl.system.MemoryUtil.*;
@@ -122,86 +123,38 @@ class HeadlessPlatformValidationTest extends CICompatibleGPUTest {
             }
         }
         
-        // Test OpenCL as representative headless library (if available)
-        if (!isOpenCLNotSupported()) {
-            validateOpenCLHeadless();
-        } else {
-            System.out.println("\n--- OpenCL Test Skipped ---");
-            System.out.println("  ⚠️  OpenCL not available - this is normal in CI environments");
-            System.out.println("  ✅ Framework correctly detects OpenCL unavailability");
-        }
+        // Test OpenCL as representative headless library
+        validateOpenCLHeadless();
     }
-    
+
+    /**
+     * The base class has loaded OpenCL for this test (and made the test an assumption failure if it could
+     * not), and unloads it afterwards: LWJGL refuses a second {@code CL.create()}.
+     */
     private void validateOpenCLHeadless() {
         System.out.println("\n--- OpenCL Headless Test ---");
-        
-        // Set explicit init for better error handling
-        Configuration.OPENCL_EXPLICIT_INIT.set(true);
-        
-        try {
-            CL.create();
-            
-            try (MemoryStack stack = stackPush()) {
-                IntBuffer pi = stack.mallocInt(1);
-                int result = clGetPlatformIDs(null, pi);
-                
-                if (result == CL_SUCCESS && pi.get(0) > 0) {
-                    System.out.printf("  ✅ OpenCL platforms available: %d%n", pi.get(0));
-                    
-                    // Try to get first platform info
-                    PointerBuffer platforms = stack.mallocPointer(1);
-                    checkCLErrorLocal(clGetPlatformIDs(platforms, (IntBuffer)null));
-                    
-                    long platform = platforms.get(0);
-                    
-                    // Test GPU compute devices specifically
-                    result = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, null, pi);
-                    if (result == CL_SUCCESS && pi.get(0) > 0) {
-                        System.out.printf("  🚀 OpenCL GPU compute devices: %d%n", pi.get(0));
-                        System.out.println("  🎉 GPU COMPUTE HEADLESS ACCESS CONFIRMED");
-                    } else {
-                        System.out.println("  ⚠️  No GPU devices found, checking CPU...");
-                        result = clGetDeviceIDs(platform, CL_DEVICE_TYPE_CPU, null, pi);
-                        if (result == CL_SUCCESS && pi.get(0) > 0) {
-                            System.out.printf("  ✅ OpenCL CPU devices: %d%n", pi.get(0));
-                        }
-                    }
-                    
-                    // Get all device types for comprehensive check
-                    result = clGetDeviceIDs(platform, CL_DEVICE_TYPE_ALL, null, pi);
-                    if (result == CL_SUCCESS && pi.get(0) > 0) {
-                        System.out.printf("  ✅ Total OpenCL devices: %d%n", pi.get(0));
-                        System.out.println("  🎉 OpenCL headless compute operation CONFIRMED");
-                    }
-                    
-                } else if (result == -1001) { // CL_PLATFORM_NOT_FOUND_KHR
-                    System.out.println("  ⚠️  No OpenCL platforms found (expected on some systems)");
-                } else {
-                    System.out.printf("  ⚠️  OpenCL error: 0x%X%n", result);
-                }
-                
-            }
-        } catch (Exception e) {
-            System.out.println("  ⚠️  OpenCL not available: " + e.getMessage());
-            System.out.println("     This is normal on systems without OpenCL drivers");
-        } finally {
-            try {
-                CL.destroy();
-            } catch (Exception ignored) {}
+
+        try (MemoryStack stack = stackPush()) {
+            IntBuffer pi = stack.mallocInt(1);
+            int result = clGetPlatformIDs(null, pi);
+            assumeDevice(result != CL_PLATFORM_NOT_FOUND_KHR && (result != CL_SUCCESS || pi.get(0) > 0),
+                       "no OpenCL platform");
+            checkCLErrorLocal(result);
+            System.out.printf("  ✅ OpenCL platforms available: %d%n", pi.get(0));
+
+            PointerBuffer platforms = stack.mallocPointer(1);
+            checkCLErrorLocal(clGetPlatformIDs(platforms, (IntBuffer) null));
+
+            result = clGetDeviceIDs(platforms.get(0), CL_DEVICE_TYPE_ALL, null, pi);
+            assumeDevice(result != CL_DEVICE_NOT_FOUND, "no OpenCL device");
+            checkCLErrorLocal(result);
+            assertTrue(pi.get(0) > 0, "a platform that reports no device and no error");
+            System.out.printf("  ✅ Total OpenCL devices: %d%n", pi.get(0));
         }
     }
-    
-    private static boolean isOpenCLNotSupported() {
-        try {
-            Configuration.OPENCL_EXPLICIT_INIT.set(true);
-            CL.create();
-            CL.destroy();
-            return false;
-        } catch (Exception e) {
-            return true;
-        }
-    }
-    
+
+    private static final int CL_PLATFORM_NOT_FOUND_KHR = -1001;
+
     private static void checkCLErrorLocal(int errcode) {
         if (errcode != CL_SUCCESS) {
             throw new RuntimeException("OpenCL error: " + errcode);

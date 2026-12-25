@@ -4,6 +4,10 @@ import org.lwjgl.PointerBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.lwjgl.opencl.CL10.*;
@@ -35,7 +39,7 @@ import static org.lwjgl.system.MemoryStack.stackPush;
  *
  * <h3>Test Isolation</h3>
  * <p>For test isolation, use {@link #testReset()} which resets internal state
- * without releasing OpenCL resources (avoiding macOS SIGABRT crashes).
+ * without releasing OpenCL resources.
  * For true isolation, use JVM fork (Maven Surefire forkCount).
  *
  * @see com.hellblazer.luciferase.resource.compute.GPUBackend
@@ -54,8 +58,43 @@ public class OpenCLContext {
     private volatile boolean initialized = false;
     private volatile boolean outOfOrderSupported = false;
 
+    /** What initialisation opens. */
+    record Handles(long device, long context, long commandQueue, boolean outOfOrder) {}
+
+    /** The OpenCL calls that initialisation makes, and their undoing. A test passes its own. */
+    interface Driver {
+        /** The first platform's first GPU, or failing that its first CPU. */
+        long device();
+
+        long createContext(long device);
+
+        long createQueue(long context, long device, long properties);
+
+        void releaseQueue(long queue);
+
+        void releaseContext(long context);
+    }
+
+    /** OpenCL was asked for while a system property disables it. */
+    public static final class DisabledException extends IllegalStateException {
+        DisabledException(String property) {
+            super("OpenCL is disabled by the system property " + property);
+        }
+    }
+
+    private final Driver driver;
+    private final Set<String> failuresLogged = new HashSet<>(); // guarded by LOCK
+
     private OpenCLContext() {
-        // Private constructor for singleton
+        this(new LwjglDriver());
+    }
+
+    OpenCLContext(Driver driver) {
+        this.driver = driver;
+    }
+
+    static Driver lwjglDriver() {
+        return new LwjglDriver();
     }
 
     /**
@@ -78,36 +117,40 @@ public class OpenCLContext {
      * Acquire the OpenCL context (increment reference count).
      * Initializes OpenCL on first acquisition.
      *
-     * @throws RuntimeException if OpenCL initialization fails
+     * <p>An acquire whose initialization fails is not counted, so there is nothing to release, and the next
+     * acquire tries again. Whatever the failed attempt had opened is released before it throws.
+     *
+     * @throws DisabledException if a system property disables OpenCL before it has been initialized
+     * @throws RuntimeException  if OpenCL initialization fails
      */
     public void acquire() {
         synchronized (LOCK) {
-            if (refCount.incrementAndGet() == 1) {
+            if (refCount.get() == 0) {
                 // First acquire - initialize OpenCL
                 initialize();
             }
+            refCount.incrementAndGet();
         }
     }
 
     /**
      * Release the OpenCL context (decrement reference count).
      *
-     * <p>NOTE: Does NOT cleanup on last release - context persists until JVM shutdown.
-     * OpenCL cannot be reliably re-initialized after cleanup in the same JVM,
-     * and cleanup causes SIGABRT on macOS.
+     * <p>The last release closes nothing: there is one context and one queue for the life of the process,
+     * and every later acquire uses them again, so acquiring and releasing repeatedly opens nothing new.
+     * Kernels and buffers keep the raw handles and hold no reference of their own ({@code create()}
+     * acquires only if the context is not yet initialised, and never releases), so the count does not say
+     * whether the queue is in use, and closing here could pull the handles out from under their users.
      */
     public void release() {
         synchronized (LOCK) {
-            int count = refCount.decrementAndGet();
-            if (count < 0) {
+            // tested before the decrement: getRefCount() takes no lock and must not see -1
+            if (refCount.get() == 0) {
                 log.warn("OpenCL context released more times than acquired!");
-                refCount.set(0);
                 return;
             }
+            int count = refCount.decrementAndGet();
 
-            // NOTE: Do NOT cleanup when count reaches 0!
-            // OpenCL context persists across test classes to avoid re-initialization issues.
-            // Cleanup happens via shutdown hook or forceCleanup() only.
             if (count == 0) {
                 log.debug("OpenCL context reference count reached 0 - context remains active until JVM shutdown");
             }
@@ -122,7 +165,7 @@ public class OpenCLContext {
      */
     public long getContext() {
         if (!initialized || context == 0L) {
-            throw new IllegalStateException("OpenCL context not initialized. Call acquire() first.");
+            throw unavailable("OpenCL context");
         }
         return context;
     }
@@ -135,7 +178,7 @@ public class OpenCLContext {
      */
     public long getCommandQueue() {
         if (!initialized || commandQueue == 0L) {
-            throw new IllegalStateException("OpenCL command queue not initialized. Call acquire() first.");
+            throw unavailable("OpenCL command queue");
         }
         return commandQueue;
     }
@@ -148,7 +191,7 @@ public class OpenCLContext {
      */
     public long getDevice() {
         if (!initialized || device == 0L) {
-            throw new IllegalStateException("OpenCL device not initialized. Call acquire() first.");
+            throw unavailable("OpenCL device");
         }
         return device;
     }
@@ -184,13 +227,15 @@ public class OpenCLContext {
      * Reset context state for testing. DOES NOT release OpenCL resources.
      *
      * <p><b>WARNING</b>: This method is for TESTING ONLY. It resets internal state
-     * without releasing OpenCL resources to avoid macOS SIGABRT crashes.
+     * without releasing OpenCL resources: kernels and buffers keep the raw handles and hold no reference
+     * of their own ({@code create()} acquires only if the context is not yet initialised, and never
+     * releases), so the count does not say whether the queue is in use.
      * For true isolation, use separate JVM forks.
      *
      * <p>After calling this method:
      * <ul>
      *   <li>getInstance() returns a new instance</li>
-     *   <li>The old context/queue leak intentionally (macOS cleanup crashes JVM)</li>
+     *   <li>The old context and queue are never released, one pair per reset that follows an initialisation</li>
      *   <li>Next acquire() will initialize a fresh context</li>
      * </ul>
      */
@@ -209,23 +254,9 @@ public class OpenCLContext {
             return;
         }
 
-        // Check system property to completely disable GPU (useful for headless testing)
-        // Support both new and legacy property names
-        var gpuDisabled = Boolean.getBoolean("gpu.disable");
-        if (!gpuDisabled) {
-            gpuDisabled = Boolean.getBoolean("luciferase.gpu.disable");
-        }
-        if (!gpuDisabled) {
-            // Legacy support for ART
-            gpuDisabled = Boolean.getBoolean("art.gpu.disable");
-            if (gpuDisabled) {
-                log.warn("art.gpu.disable is deprecated, use gpu.disable instead");
-            }
-        }
-
-        if (gpuDisabled) {
-            log.info("GPU disabled via system property - OpenCL not initialized");
-            return;
+        var property = disabledBy();
+        if (property != null) {
+            throw new DisabledException(property);
         }
 
         // NOTE: We deliberately do NOT call CL.create() here.
@@ -234,106 +265,168 @@ public class OpenCLContext {
         // handles initialization automatically when we call clGetPlatformIDs,
         // and this approach is used by the existing gpu-test-framework tests.
 
-        try (var stack = stackPush()) {
-            // Get platform count first
-            var numPlatforms = stack.mallocInt(1);
-            var errcode = clGetPlatformIDs((PointerBuffer) null, numPlatforms);
-
-            if (errcode != CL_SUCCESS || numPlatforms.get(0) == 0) {
-                throw new RuntimeException("No OpenCL platforms found");
-            }
-
-            // Get first platform
-            var platforms = stack.mallocPointer(1);
-            clGetPlatformIDs(platforms, (int[]) null);
-            var platform = platforms.get(0);
-
-            // Get GPU device count first
-            var numDevices = stack.mallocInt(1);
-            var result = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, null, numDevices);
-
-            boolean useGPU = (result == CL_SUCCESS && numDevices.get(0) > 0);
-
-            if (!useGPU) {
-                // Fallback to CPU - check device count
-                result = clGetDeviceIDs(platform, CL_DEVICE_TYPE_CPU, null, numDevices);
-                if (result != CL_SUCCESS || numDevices.get(0) == 0) {
-                    throw new RuntimeException("No OpenCL devices found (tried GPU and CPU)");
-                }
-            }
-
-            // Now get the actual device
-            var devices = stack.mallocPointer(1);
-            if (useGPU) {
-                clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, devices, (int[]) null);
-            } else {
-                clGetDeviceIDs(platform, CL_DEVICE_TYPE_CPU, devices, (int[]) null);
-            }
-
-            device = devices.get(0);
-
-            // Create context
-            var error = stack.mallocInt(1);
-            context = clCreateContext(null, device, null, 0L, error);
-
-            if (error.get(0) != CL_SUCCESS) {
-                throw new RuntimeException("Failed to create OpenCL context: " + error.get(0));
-            }
-
-            // Create command queue with out-of-order execution if supported
-            // Try with out-of-order flag first (better performance on Apple GPUs)
-            commandQueue = clCreateCommandQueue(context, device,
-                    CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE, error);
-
-            if (error.get(0) != CL_SUCCESS) {
-                // Out-of-order execution not supported, try without flags
-                log.debug("Out-of-order execution not supported (error {}), creating standard queue", error.get(0));
-                commandQueue = clCreateCommandQueue(context, device, 0, error);
-
-                if (error.get(0) != CL_SUCCESS) {
-                    throw new RuntimeException("Failed to create OpenCL command queue: " + error.get(0));
-                }
-                outOfOrderSupported = false;
-                log.info("OpenCL command queue created without out-of-order execution");
-            } else {
-                outOfOrderSupported = true;
-                log.info("OpenCL command queue created with out-of-order execution enabled");
-            }
+        try {
+            var handles = openDevice();
+            device = handles.device();
+            context = handles.context();
+            commandQueue = handles.commandQueue();
+            outOfOrderSupported = handles.outOfOrder();
 
             initialized = true;
             log.info("OpenCL context initialized successfully (refCount=1)");
 
         } catch (Exception e) {
-            log.error("OpenCL initialization exception", e);
-            cleanup();
+            // every later acquire tries again: one error per cause, and the cause travels in the exception each time
+            if (failuresLogged.add(e.toString())) {
+                log.error("OpenCL initialization failed; the same failure again is logged at debug", e);
+            } else {
+                log.debug("OpenCL initialization failed again", e);
+            }
             throw new RuntimeException("Failed to initialize OpenCL", e);
         }
     }
 
-    /**
-     * Cleanup is intentionally NOT implemented to avoid macOS OpenCL driver crashes.
-     * The OS will reclaim OpenCL resources when the process terminates.
-     *
-     * <p>Attempting to call clReleaseCommandQueue() or clReleaseContext() on macOS
-     * causes SIGABRT (Exit Code 134) during JVM shutdown due to Apple's deprecated
-     * and buggy OpenCL implementation.
-     *
-     * <p>This is the recommended approach for LWJGL OpenCL on macOS.
-     */
-    private void cleanup() {
-        log.debug("OpenCL cleanup skipped - resources will be reclaimed by OS on process exit");
-        // Intentionally do nothing - let OS clean up on process termination
+    /** @return the system property that disables OpenCL, or null */
+    private static String disabledBy() {
+        for (var property : new String[] { "gpu.disable", "luciferase.gpu.disable", "art.gpu.disable" }) {
+            if (Boolean.getBoolean(property)) {
+                if (property.startsWith("art.")) {
+                    log.warn("art.gpu.disable is deprecated, use gpu.disable instead");
+                }
+                return property;
+            }
+        }
+        return null;
+    }
+
+    /** Why there is no handle to give. */
+    private static IllegalStateException unavailable(String what) {
+        var property = disabledBy();
+        return property != null ? new DisabledException(property)
+                                : new IllegalStateException(what + " not initialized. Call acquire() first.");
+    }
+
+    private Handles openDevice() {
+        var opened = new ArrayDeque<Runnable>();
+        try {
+            var device = driver.device();
+            var context = driver.createContext(device);
+            opened.push(() -> driver.releaseContext(context));
+
+            // Out-of-order execution first (better performance on Apple GPUs)
+            long commandQueue;
+            var outOfOrder = true;
+            try {
+                commandQueue = driver.createQueue(context, device, CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE);
+            } catch (RuntimeException refused) {
+                log.debug("Out-of-order execution not supported, creating standard queue: {}", refused.getMessage());
+                commandQueue = driver.createQueue(context, device, 0);
+                outOfOrder = false;
+            }
+            // nothing below can fail today; registered so that a step added later releases it too
+            var queue = commandQueue;
+            opened.push(() -> driver.releaseQueue(queue));
+
+            log.info("OpenCL command queue created, out-of-order execution {}", outOfOrder ? "on" : "off");
+            return new Handles(device, context, commandQueue, outOfOrder);
+        } catch (Throwable failure) {
+            unwind(opened, failure);
+            throw failure;
+        }
+    }
+
+    /** Releases what was opened, newest first. */
+    static void unwind(Deque<Runnable> opened, Throwable failure) {
+        while (!opened.isEmpty()) {
+            try {
+                opened.pop().run();
+            } catch (Throwable release) {
+                log.warn("Release after a failed OpenCL initialization failed", release);
+                failure.addSuppressed(release); // and go on: the rest still have to be released
+            }
+        }
+    }
+
+    private static final class LwjglDriver implements Driver {
+
+        @Override
+        public long device() {
+            try (var stack = stackPush()) {
+                var numPlatforms = stack.mallocInt(1);
+                var errcode = clGetPlatformIDs((PointerBuffer) null, numPlatforms);
+                if (errcode != CL_SUCCESS || numPlatforms.get(0) == 0) {
+                    throw new RuntimeException("No OpenCL platforms found");
+                }
+
+                var platforms = stack.mallocPointer(1);
+                clGetPlatformIDs(platforms, (int[]) null);
+                var platform = platforms.get(0);
+
+                var numDevices = stack.mallocInt(1);
+                var result = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, null, numDevices);
+                var type = CL_DEVICE_TYPE_GPU;
+                if (result != CL_SUCCESS || numDevices.get(0) == 0) {
+                    type = CL_DEVICE_TYPE_CPU;
+                    result = clGetDeviceIDs(platform, type, null, numDevices);
+                    if (result != CL_SUCCESS || numDevices.get(0) == 0) {
+                        throw new RuntimeException("No OpenCL devices found (tried GPU and CPU)");
+                    }
+                }
+
+                var devices = stack.mallocPointer(1);
+                clGetDeviceIDs(platform, type, devices, (int[]) null);
+                return devices.get(0);
+            }
+        }
+
+        @Override
+        public long createContext(long device) {
+            try (var stack = stackPush()) {
+                var error = stack.mallocInt(1);
+                var context = clCreateContext(null, device, null, 0L, error);
+                if (error.get(0) != CL_SUCCESS) {
+                    throw new RuntimeException("Failed to create OpenCL context: " + error.get(0));
+                }
+                return context;
+            }
+        }
+
+        @Override
+        public long createQueue(long context, long device, long properties) {
+            try (var stack = stackPush()) {
+                var error = stack.mallocInt(1);
+                var queue = clCreateCommandQueue(context, device, properties, error);
+                if (error.get(0) != CL_SUCCESS) {
+                    throw new RuntimeException("Failed to create OpenCL command queue: " + error.get(0));
+                }
+                return queue;
+            }
+        }
+
+        @Override
+        public void releaseQueue(long queue) {
+            var code = clReleaseCommandQueue(queue);
+            if (code != CL_SUCCESS) {
+                throw new RuntimeException("clReleaseCommandQueue returned " + code);
+            }
+        }
+
+        @Override
+        public void releaseContext(long context) {
+            var code = clReleaseContext(context);
+            if (code != CL_SUCCESS) {
+                throw new RuntimeException("clReleaseContext returned " + code);
+            }
+        }
     }
 
     /**
-     * Force cleanup is disabled to prevent macOS OpenCL driver crashes.
-     * This method now does nothing - OpenCL resources persist until process exit.
+     * Does nothing: the context lives as long as the process.
      *
-     * @deprecated Cleanup causes SIGABRT on macOS - resources are reclaimed by OS
+     * @deprecated see {@link #release()}
      */
     @Deprecated
     public void forceCleanup() {
-        log.debug("forceCleanup() called but ignored - OpenCL cleanup disabled to prevent macOS crashes");
-        // Intentionally do nothing
+        log.debug("forceCleanup() called and ignored");
     }
 }

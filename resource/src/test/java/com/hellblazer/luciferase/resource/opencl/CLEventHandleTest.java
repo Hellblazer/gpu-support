@@ -6,6 +6,7 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.lwjgl.opencl.CL10.*;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
@@ -75,7 +76,7 @@ class CLEventHandleTest {
 
     @BeforeEach
     void setUp() {
-        Assumptions.assumeTrue(openCLAvailable, "OpenCL required for CLEventHandle tests");
+        assumeDevice(openCLAvailable, "OpenCL required for CLEventHandle tests");
 
         // Initialize tracker
         tracker = new ResourceTracker();

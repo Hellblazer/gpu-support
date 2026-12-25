@@ -93,17 +93,18 @@ public class CrossValidationConverter {
     }
     
     /**
-     * Converts OpenGL octree nodes to OpenCL format.
+     * Converts OpenGL octree nodes to OpenCL format. Leaves only: the low eight bits of
+     * {@link GLOctreeNode#childPointer} say which children a node has, and no more of the GL format's pointer is
+     * defined here, so there is no child index to give a node that has any.
+     *
+     * @throws UnsupportedOperationException for a node with children
      */
     public static ESVODataStructures.OctreeNode[] convertGLToCLNodes(GLOctreeNode[] glNodes) {
         ESVODataStructures.OctreeNode[] clNodes = new ESVODataStructures.OctreeNode[glNodes.length];
         
         for (int i = 0; i < glNodes.length; i++) {
+            refuseChildren(glNodes[i].childPointer & 0xFF, i);
             clNodes[i] = new ESVODataStructures.OctreeNode();
-            
-            // Extract child mask and pointer from combined field
-            clNodes[i].childDescriptor = glNodes[i].childPointer & 0xFF;  // Lower 8 bits are mask
-            int childBase = (glNodes[i].childPointer >> 8) * 8;          // Upper bits are base index
             
             // Map contour pointer
             clNodes[i].contourPointer = glNodes[i].contourIndex;
@@ -120,17 +121,16 @@ public class CrossValidationConverter {
     }
     
     /**
-     * Converts OpenCL octree nodes to OpenGL format.
+     * Converts OpenCL octree nodes to OpenGL format. Leaves only, as {@link #convertGLToCLNodes}.
+     *
+     * @throws UnsupportedOperationException for a node with children
      */
     public static GLOctreeNode[] convertCLToGLNodes(ESVODataStructures.OctreeNode[] clNodes) {
         GLOctreeNode[] glNodes = new GLOctreeNode[clNodes.length];
         
         for (int i = 0; i < clNodes.length; i++) {
+            refuseChildren((clNodes[i].childDescriptor >> 8) & 0xFF, i);
             glNodes[i] = new GLOctreeNode();
-            
-            // Combine child descriptor into pointer field
-            int childBase = i * 8;  // Simple indexing scheme
-            glNodes[i].childPointer = (childBase << 8) | (clNodes[i].childDescriptor & 0xFF);
             
             // Map contour pointer
             glNodes[i].contourIndex = clNodes[i].contourPointer;
@@ -143,6 +143,13 @@ public class CrossValidationConverter {
         }
         
         return glNodes;
+    }
+
+    private static void refuseChildren(int childMask, int node) {
+        if (childMask != 0) {
+            throw new UnsupportedOperationException(
+            "Node " + node + " has children: the GL format's child pointer is not defined, so only leaves convert");
+        }
     }
     
     /**
@@ -197,7 +204,7 @@ public class CrossValidationConverter {
         
         for (int i = 0; i < clResults.length; i++) {
             glResults[i] = new GLIntersectionResult();
-            glResults[i].hit = clResults[i].hit != 0;
+            glResults[i].hit = clResults[i].hit == 1;
             glResults[i].t = clResults[i].t;
             glResults[i].normal[0] = clResults[i].normalX;
             glResults[i].normal[1] = clResults[i].normalY;
@@ -254,8 +261,15 @@ public class CrossValidationConverter {
             GLIntersectionResult gl = glResults[i];
             ESVODataStructures.IntersectionResult cl = clResults[i];
             
+            // A traversal cut short has no answer to compare
+            if (cl.hit == ESVODataStructures.IntersectionResult.INCOMPLETE) {
+                validation.addMismatch(i, "CL traversal incomplete");
+                continue;
+            }
+            
             // Check hit/miss match
-            boolean hitMatch = (gl.hit == (cl.hit != 0));
+            int mismatchesBefore = validation.mismatches.size();
+            boolean hitMatch = (gl.hit == (cl.hit == 1));
             if (!hitMatch) {
                 validation.addMismatch(i, "Hit status mismatch");
                 continue;
@@ -289,7 +303,9 @@ public class CrossValidationConverter {
                 }
             }
             
-            validation.passedTests++;
+            if (validation.mismatches.size() == mismatchesBefore) {
+                validation.passedTests++;
+            }
         }
         
         return validation;
@@ -342,7 +358,8 @@ public class CrossValidationConverter {
     }
     
     /**
-     * Generates test octree data that can be used by both implementations.
+     * Generates test octree data for {@code kernels/esvo_raycast.cl}, laid out as
+     * {@link ESVODataStructures.OctreeNode} describes.
      */
     public static class TestDataGenerator {
         
@@ -352,9 +369,14 @@ public class CrossValidationConverter {
             int maxNodes = calculateMaxNodes(depth);
             List<ESVODataStructures.OctreeNode> nodes = new ArrayList<>();
             
-            // Create root
+            // Create root: all eight children, or itself the only voxel
             ESVODataStructures.OctreeNode root = new ESVODataStructures.OctreeNode();
-            root.childDescriptor = 0xFF;  // All children exist initially
+            if (depth > 0) {
+                root.childDescriptor = 0xFF << 8;
+            } else {
+                root.attributes = Math.random() < fillProbability ? 1 : 0;
+                root.maxValue = root.attributes;
+            }
             nodes.add(root);
             
             // Build tree level by level
@@ -377,8 +399,11 @@ public class CrossValidationConverter {
                 ESVODataStructures.OctreeNode parent = nodes.get(parentStart + p);
                 
                 // Create children based on parent's descriptor
+                int childMask = (parent.childDescriptor >> 8) & 0xFF;
+                int firstChild = nodes.size();
+                int leafMask = 0;
                 for (int c = 0; c < 8; c++) {
-                    if ((parent.childDescriptor & (1 << c)) != 0) {
+                    if ((childMask & (1 << c)) != 0) {
                         ESVODataStructures.OctreeNode child = new ESVODataStructures.OctreeNode();
                         
                         // Decide if this is a leaf or internal node
@@ -390,12 +415,16 @@ public class CrossValidationConverter {
                             child.maxValue = child.attributes;
                         } else {
                             // Internal node with random children
-                            child.childDescriptor = (int)(Math.random() * 256);
+                            child.childDescriptor = (int)(Math.random() * 256) << 8;
                         }
+                        leafMask |= child.childDescriptor == 0 ? 1 << c : 0;
                         
                         nodes.add(child);
                         childCount++;
                     }
+                }
+                if (childMask != 0) {
+                    parent.childDescriptor = childDescriptor(firstChild, childMask, leafMask);
                 }
             }
             
@@ -405,6 +434,20 @@ public class CrossValidationConverter {
             }
         }
         
+        /**
+         * The descriptor of a node with children: valid flag, index of the first child (14 bits), child mask, leaf
+         * mask.
+         *
+         * @throws IllegalStateException if the index does not fit in the 14 bits there are for it
+         */
+        static int childDescriptor(int firstChild, int childMask, int leafMask) {
+            if (firstChild > 0x3FFF) {
+                throw new IllegalStateException("The tree is too large: the first child of a node is at index "
+                                                + firstChild + ", past " + 0x3FFF);
+            }
+            return 0x80000000 | firstChild << 17 | childMask << 8 | leafMask;
+        }
+
         private static int calculateMaxNodes(int depth) {
             int total = 0;
             int levelNodes = 1;

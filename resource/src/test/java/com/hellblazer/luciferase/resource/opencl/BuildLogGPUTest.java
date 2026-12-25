@@ -9,12 +9,12 @@ import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 
 import java.util.List;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Failed builds with a large log, and kernel names, on a real device. Skipped where {@code CI=true} and
@@ -36,7 +36,7 @@ class BuildLogGPUTest {
         } catch (Throwable e) {
             context = null;
         }
-        assumeTrue(context != null, "no OpenCL");
+        assumeDevice(context != null, "no OpenCL");
     }
 
     @Test

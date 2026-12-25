@@ -2,6 +2,7 @@ package com.hellblazer.luciferase.gpu.test;
 
 import com.hellblazer.luciferase.resource.ProgramSource;
 import com.hellblazer.luciferase.resource.opencl.CLBuildLog;
+import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.lwjgl.system.MemoryStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +27,8 @@ import org.lwjgl.PointerBuffer;
 public abstract class GPUComputeHeadlessTest extends OpenCLHeadlessTest {
     
     private static final Logger log = LoggerFactory.getLogger(GPUComputeHeadlessTest.class);
+
+    private static final int CL_PLATFORM_NOT_FOUND_KHR = -1001;
     
     /**
      * Information about an available OpenCL platform.
@@ -110,11 +113,45 @@ public abstract class GPUComputeHeadlessTest extends OpenCLHeadlessTest {
     }
     
     /**
+     * The host's OpenCL platforms, for a test that needs real ones. The test is skipped, or with
+     * {@code -Dgpu.test.required=true} failed, where OpenCL reports no platform or the mock was asked for. Where
+     * OpenCL reports platforms and discovery does not find them, the test fails: {@link #discoverPlatforms()}
+     * answers a discovery that throws with the mock platform.
+     */
+    protected final List<PlatformInfo> realPlatforms() {
+        DeviceRequirement.assumeDevice(!mockRequested(), "the mock platform was asked for");
+        var count = platformCount();
+        DeviceRequirement.assumeDevice(count > 0, "no OpenCL platform");
+        var platforms = discoverPlatforms();
+        assertFalse(MockPlatform.isMockPlatform(platforms.get(0)),
+                    "OpenCL reports " + count + " platform(s) and discovery failed");
+        return platforms;
+    }
+
+    boolean mockRequested() {
+        return MockPlatform.shouldUseMockPlatform();
+    }
+
+    /** How many platforms OpenCL reports. Any error but "there is none" is thrown. */
+    int platformCount() {
+        try (var stack = stackPush()) {
+            var count = stack.mallocInt(1);
+            var result = clGetPlatformIDs((PointerBuffer) null, count);
+            if (result == CL_PLATFORM_NOT_FOUND_KHR) {
+                return 0;
+            }
+            checkCLError(result);
+            return count.get(0);
+        }
+    }
+
+    /**
      * Discover compute devices for a given platform.
      * 
      * @param platformId the OpenCL platform ID
      * @param deviceType the device type filter (CL_DEVICE_TYPE_GPU, CL_DEVICE_TYPE_CPU, etc.)
-     * @return list of devices matching the criteria
+     * @return list of devices matching the criteria, empty when there is none
+     * @throws RuntimeException if OpenCL answers the query with any other error
      */
     protected List<DeviceInfo> discoverDevices(long platformId, long deviceType) {
         var devices = new ArrayList<DeviceInfo>();
@@ -130,10 +167,11 @@ public abstract class GPUComputeHeadlessTest extends OpenCLHeadlessTest {
                 IntBuffer pi = stack.mallocInt(1);
                 
                 int result = clGetDeviceIDs(platformId, deviceType, null, pi);
-                if (result != CL_SUCCESS || pi.get(0) == 0) {
+                if (result == CL_DEVICE_NOT_FOUND || result == CL_SUCCESS && pi.get(0) == 0) {
                     log.debug("No devices found for platform {} with type {}", platformId, deviceType);
                     return;
                 }
+                checkCLError(result);
                 
                 int numDevices = pi.get(0);
                 PointerBuffer deviceIds = stack.mallocPointer(numDevices);

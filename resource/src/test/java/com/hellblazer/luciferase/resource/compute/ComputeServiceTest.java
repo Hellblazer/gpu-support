@@ -1,5 +1,6 @@
 package com.hellblazer.luciferase.resource.compute;
 
+import com.hellblazer.luciferase.resource.testing.DeviceRequirement;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,8 +10,8 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Tests for ComputeService high-level API.
@@ -33,6 +34,13 @@ class ComputeServiceTest {
             openCLAvailable = false;
         }
         System.out.println("OpenCL available: " + openCLAvailable);
+    }
+
+    /** Where OpenCL is present the device must have done the work: the CPU fallback computes the same values. */
+    private void assertRanWhereItShould() {
+        DeviceRequirement.require(openCLAvailable, "OpenCL not available");
+        assertEquals(openCLAvailable ? GPUBackend.OPENCL : GPUBackend.CPU_FALLBACK, compute.lastBackend(),
+                     "what computed the result");
     }
 
     @BeforeEach
@@ -67,20 +75,21 @@ class ComputeServiceTest {
 
     @Test
     void testVectorAdd_Simple() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: Add two vectors
         float[] a = {1.0f, 2.0f, 3.0f, 4.0f};
         float[] b = {5.0f, 6.0f, 7.0f, 8.0f};
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         assertArrayEquals(new float[]{6.0f, 8.0f, 10.0f, 12.0f}, result, 0.0001f);
     }
 
     @Test
     void testVectorAdd_LargeArray() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: Large array addition
         int size = 100_000;
@@ -93,6 +102,7 @@ class ComputeServiceTest {
         }
 
         float[] result = compute.vectorAdd(a, b);
+        assertRanWhereItShould();
 
         // Every element should equal size
         for (int i = 0; i < size; i++) {
@@ -113,7 +123,7 @@ class ComputeServiceTest {
 
     @Test
     void testSaxpy_Simple() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: SAXPY - Single-precision A*X Plus Y
         // result = 2.0 * x + y
@@ -122,6 +132,7 @@ class ComputeServiceTest {
         float[] y = {10.0f, 20.0f, 30.0f, 40.0f};
 
         float[] result = compute.saxpy(alpha, x, y);
+        assertRanWhereItShould();
 
         // result[i] = 2.0 * x[i] + y[i]
         assertArrayEquals(new float[]{12.0f, 24.0f, 36.0f, 48.0f}, result, 0.0001f);
@@ -129,7 +140,7 @@ class ComputeServiceTest {
 
     @Test
     void testSaxpy_LinearCombination() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: Linear interpolation using SAXPY
         // lerp(a, b, t) = (1-t)*a + t*b = a + t*(b-a)
@@ -147,6 +158,7 @@ class ComputeServiceTest {
 
         // Then compute t * diff + a
         float[] result = compute.saxpy(t, diff, a);
+        assertRanWhereItShould();
 
         // At t=0.5, result should be midpoint
         assertArrayEquals(new float[]{5.0f, 10.0f, 15.0f}, result, 0.0001f);
@@ -156,25 +168,27 @@ class ComputeServiceTest {
 
     @Test
     void testScale_Simple() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: Scale a vector
         float[] data = {1.0f, 2.0f, 3.0f, 4.0f};
 
         float[] result = compute.scale(data, 2.5f);
+        assertRanWhereItShould();
 
         assertArrayEquals(new float[]{2.5f, 5.0f, 7.5f, 10.0f}, result, 0.0001f);
     }
 
     @Test
     void testScale_Normalize() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: Normalize by dividing by max
         float[] data = {2.0f, 4.0f, 8.0f, 10.0f};
         float maxVal = compute.max(data);
 
         float[] normalized = compute.scale(data, 1.0f / maxVal);
+        assertRanWhereItShould();
 
         assertEquals(1.0f, compute.max(normalized), 0.0001f);
     }
@@ -202,7 +216,7 @@ class ComputeServiceTest {
 
     @Test
     void testCustomOperation() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: Custom kernel for element-wise multiply
         String source = """
@@ -234,7 +248,7 @@ class ComputeServiceTest {
 
     @Test
     void testCustomOperation_WithConstants() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         // Example: Apply threshold
         String source = """
@@ -267,7 +281,7 @@ class ComputeServiceTest {
 
     @Test
     void testPerformanceComparison() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 1_000_000;
         float[] a = new float[size];
@@ -285,6 +299,7 @@ class ComputeServiceTest {
         long gpuStart = System.nanoTime();
         float[] gpuResult = compute.vectorAdd(a, b);
         long gpuTime = System.nanoTime() - gpuStart;
+        assertRanWhereItShould();
 
         // Time CPU
         long cpuStart = System.nanoTime();
@@ -301,29 +316,5 @@ class ComputeServiceTest {
 
         // Verify correctness
         assertArrayEquals(cpuResult, gpuResult, 0.0001f);
-    }
-
-    // ========== CPU Fallback Tests ==========
-
-    @Test
-    void testCPUFallback_VectorAdd() {
-        // Force CPU by resetting and checking behavior
-        // This works even without GPU
-        float[] a = {1.0f, 2.0f, 3.0f};
-        float[] b = {4.0f, 5.0f, 6.0f};
-
-        float[] result = compute.vectorAdd(a, b);
-
-        assertArrayEquals(new float[]{5.0f, 7.0f, 9.0f}, result, 0.0001f);
-    }
-
-    @Test
-    void testCPUFallback_Saxpy() {
-        float[] x = {1.0f, 2.0f, 3.0f};
-        float[] y = {10.0f, 20.0f, 30.0f};
-
-        float[] result = compute.saxpy(2.0f, x, y);
-
-        assertArrayEquals(new float[]{12.0f, 24.0f, 36.0f}, result, 0.0001f);
     }
 }

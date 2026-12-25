@@ -6,7 +6,13 @@ import com.hellblazer.luciferase.resource.compute.opencl.OpenCLKernel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /**
  * High-level facade for GPU compute operations.
@@ -53,15 +59,41 @@ public class ComputeService {
 
     private final GPUBackend backend;
     private final AtomicBoolean initialized = new AtomicBoolean(false);
+    private final ThreadLocal<GPUBackend> lastBackend = new ThreadLocal<>();
+    private final Set<String> failureLogged = ConcurrentHashMap.newKeySet();
 
     // Cached kernel sources
     private String vectorAddSource;
     private String saxpySource;
     private String transformSource;
 
+    private final BooleanSupplier gpuAvailable;
+    private final UnaryOperator<String> kernelSources;
+
     private ComputeService() {
-        this.backend = BackendSelector.getOptimalBackend();
+        this.backend = runnable(BackendSelector.getOptimalBackend(), GPUBackend.OPENCL::isAvailable);
+        this.gpuAvailable = () -> backend.isGPU() && backend.isAvailable();
+        this.kernelSources = KernelLoader::loadOpenCLKernel;
         log.info("ComputeService initialized with backend: {}", backend.getDisplayName());
+    }
+
+    /**
+     * This class runs OpenCL kernels only, so a GPU selection is OpenCL where OpenCL is available, and the CPU where
+     * it is not or is disabled. {@link BackendSelector} selects METAL on any Mac and does not read the
+     * {@code gpu.disable} system property.
+     */
+    static GPUBackend runnable(GPUBackend selected, BooleanSupplier openCLAvailable) {
+        if (!selected.isGPU()) {
+            return selected;
+        }
+        return openCLAvailable.getAsBoolean() ? GPUBackend.OPENCL : GPUBackend.CPU_FALLBACK;
+    }
+
+    /** A test says whether there is a GPU, and can fail its path by failing to supply a kernel. */
+    ComputeService(GPUBackend backend, BooleanSupplier gpuAvailable, UnaryOperator<String> kernelSources) {
+        this.backend = backend;
+        this.gpuAvailable = gpuAvailable;
+        this.kernelSources = kernelSources;
     }
 
     /**
@@ -86,16 +118,46 @@ public class ComputeService {
      * @return true if GPU backend is available
      */
     public boolean isGPUAvailable() {
-        return backend.isGPU() && backend.isAvailable();
+        return gpuAvailable.getAsBoolean();
     }
 
     /**
      * Get the active backend.
      *
-     * @return Current backend
+     * @return {@link GPUBackend#OPENCL}, or {@link GPUBackend#CPU_FALLBACK} where there is no OpenCL to run on
      */
     public GPUBackend getBackend() {
         return backend;
+    }
+
+    /**
+     * What computed the calling thread's last {@link #vectorAdd}, {@link #saxpy} or {@link #scale}:
+     * {@link GPUBackend#OPENCL} or {@link GPUBackend#CPU_FALLBACK}, or null before the first of them.
+     * This is what ran, which {@link #getBackend()}, the backend selected at startup, need not be.
+     */
+    public GPUBackend lastBackend() {
+        return lastBackend.get();
+    }
+
+    /** Runs one operation on the GPU, or on the CPU if there is no GPU or the GPU fails. */
+    private float[] run(String operation, int size, Callable<float[]> onGpu, Supplier<float[]> onCpu) {
+        // OpenCL has no zero-length buffer, so an empty input is not the GPU's to fail at
+        if (size > 0 && isGPUAvailable()) {
+            try {
+                var result = onGpu.call();
+                lastBackend.set(GPUBackend.OPENCL);
+                return result;
+            } catch (Exception e) {
+                if (failureLogged.add(operation + " " + e.getClass().getName())) {
+                    log.warn("GPU {} failed, falling back to CPU; later failures of this kind are logged at debug",
+                             operation, e);
+                } else {
+                    log.debug("GPU {} failed, falling back to CPU", operation, e);
+                }
+            }
+        }
+        lastBackend.set(GPUBackend.CPU_FALLBACK);
+        return onCpu.get();
     }
 
     // ========== Vector Operations ==========
@@ -113,16 +175,7 @@ public class ComputeService {
             throw new IllegalArgumentException("Vectors must have same length");
         }
 
-        if (!isGPUAvailable()) {
-            return vectorAddCPU(a, b);
-        }
-
-        try {
-            return vectorAddGPU(a, b);
-        } catch (Exception e) {
-            log.warn("GPU vectorAdd failed, falling back to CPU: {}", e.getMessage());
-            return vectorAddCPU(a, b);
-        }
+        return run("vectorAdd", a.length, () -> vectorAddGPU(a, b), () -> vectorAddCPU(a, b));
     }
 
     /**
@@ -139,16 +192,7 @@ public class ComputeService {
             throw new IllegalArgumentException("Vectors must have same length");
         }
 
-        if (!isGPUAvailable()) {
-            return saxpyCPU(alpha, x, y);
-        }
-
-        try {
-            return saxpyGPU(alpha, x, y);
-        } catch (Exception e) {
-            log.warn("GPU saxpy failed, falling back to CPU: {}", e.getMessage());
-            return saxpyCPU(alpha, x, y);
-        }
+        return run("saxpy", x.length, () -> saxpyGPU(alpha, x, y), () -> saxpyCPU(alpha, x, y));
     }
 
     /**
@@ -159,16 +203,7 @@ public class ComputeService {
      * @return Scaled vector
      */
     public float[] scale(float[] data, float scale) {
-        if (!isGPUAvailable()) {
-            return scaleCPU(data, scale);
-        }
-
-        try {
-            return scaleGPU(data, scale);
-        } catch (Exception e) {
-            log.warn("GPU scale failed, falling back to CPU: {}", e.getMessage());
-            return scaleCPU(data, scale);
-        }
+        return run("scale", data.length, () -> scaleGPU(data, scale), () -> scaleCPU(data, scale));
     }
 
     // ========== Reduction Operations ==========
@@ -339,19 +374,19 @@ public class ComputeService {
 
     private void ensureVectorAddKernel() {
         if (vectorAddSource == null) {
-            vectorAddSource = KernelLoader.loadOpenCLKernel("vector_add");
+            vectorAddSource = kernelSources.apply("vector_add");
         }
     }
 
     private void ensureSaxpyKernel() {
         if (saxpySource == null) {
-            saxpySource = KernelLoader.loadOpenCLKernel("saxpy");
+            saxpySource = kernelSources.apply("saxpy");
         }
     }
 
     private void ensureTransformKernel() {
         if (transformSource == null) {
-            transformSource = KernelLoader.loadOpenCLKernel("transform");
+            transformSource = kernelSources.apply("transform");
         }
     }
 

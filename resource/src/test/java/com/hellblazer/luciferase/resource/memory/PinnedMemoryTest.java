@@ -11,8 +11,8 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.nio.IntBuffer;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.*;
 import static org.lwjgl.opencl.CL10.*;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
@@ -64,7 +64,7 @@ class PinnedMemoryTest {
             }
 
             // Skip test if no OpenCL devices available
-            assumeTrue(numDevices.get(0) > 0, "No OpenCL devices (GPU or CPU) available - skipping test");
+            assumeDevice(numDevices.get(0) > 0, "No OpenCL devices (GPU or CPU) available - skipping test");
 
             var deviceBuffer = stack.mallocPointer(numDevices.get(0));
             clGetDeviceIDs(platform, deviceType, deviceBuffer, (IntBuffer) null);

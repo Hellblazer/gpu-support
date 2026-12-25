@@ -11,8 +11,8 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
 import org.lwjgl.system.MemoryStack;
 
+import static com.hellblazer.luciferase.resource.testing.DeviceRequirement.assumeDevice;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Comprehensive tests for ComputeKernel build options support.
@@ -108,7 +108,7 @@ class ComputeKernelBuildOptionsTest {
      */
     @Test
     void testCompileWithDefine() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("addWithOffset")) {
             var buildOptions = "-DOFFSET=100";
@@ -120,7 +120,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testCompileWithMultipleDefines() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("multiDefine")) {
             var buildOptions = "-DOFFSET=100 -DBLOCK_SIZE=256";
@@ -132,7 +132,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testCompileWithFeatureFlag() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("withSharedMem")) {
             var buildOptions = "-DENABLE_SHARED_MEMORY=1";
@@ -144,7 +144,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testCompileWithoutFeatureFlag() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("withoutSharedMem")) {
             // Compile without ENABLE_SHARED_MEMORY - should use #else branch
@@ -163,7 +163,7 @@ class ComputeKernelBuildOptionsTest {
      */
     @Test
     void testCompileWithCompilerFlags() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("fastMath")) {
             var buildOptions = "-cl-fast-relaxed-math -cl-mad-enable";
@@ -175,7 +175,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testCompileWithWarningsAsErrors() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("strictCompile")) {
             var buildOptions = "-Werror";
@@ -190,7 +190,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testRecompileWithDifferentOptions() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("multiplier")) {
             // First compilation with MULTIPLIER=2
@@ -212,7 +212,7 @@ class ComputeKernelBuildOptionsTest {
      */
     @Test
     void testRecompileChangesDefineValue() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 64;
         var data = new float[size];
@@ -249,7 +249,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testEmptyBuildOptions() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("simple")) {
             var buildOptions = "";
@@ -261,7 +261,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testNullBuildOptions() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("simple")) {
             String buildOptions = null;
@@ -273,7 +273,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testInvalidBuildOption() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("invalid")) {
             // Invalid option should be caught by OpenCL compiler
@@ -292,7 +292,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testConflictingDefines() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("conflict")) {
             // Define same symbol twice - OpenCL should handle this
@@ -313,7 +313,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testNVIDIASpecificOptions() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("nvidia")) {
             // NVIDIA-specific compute capability define
@@ -325,7 +325,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testAMDSpecificOptions() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("amd")) {
             // AMD GCN architecture defines
@@ -337,7 +337,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testIntelSpecificOptions() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("intel")) {
             // Intel-specific optimization flags
@@ -357,7 +357,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testBackwardCompatibilityWithoutBuildOptions() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("backward")) {
             // Existing compile() method without buildOptions should still work
@@ -368,7 +368,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testOldAndNewMethodsBothWork() {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel1 = OpenCLKernel.create("old");
              var kernel2 = OpenCLKernel.create("new")) {
@@ -388,7 +388,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testExecuteKernelCompiledWithDefine() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 64;
         var data = new float[size];
@@ -417,7 +417,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testExecuteKernelWithFastMathOptimizations() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         int size = 64;
         var data = new float[size];
@@ -448,7 +448,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testRecompileDoesNotInvalidateOldKernel() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         try (var kernel = OpenCLKernel.create("lifecycle")) {
             kernel.compile(SIMPLE_KERNEL, "simple", "-DTEST=1");
@@ -461,7 +461,7 @@ class ComputeKernelBuildOptionsTest {
 
     @Test
     void testCloseAfterRecompile() throws Exception {
-        assumeTrue(openCLAvailable, "OpenCL not available");
+        assumeDevice(openCLAvailable, "OpenCL not available");
 
         var kernel = OpenCLKernel.create("closeTest");
         kernel.compile(SIMPLE_KERNEL, "simple", "-DTEST=1");
