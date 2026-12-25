@@ -46,6 +46,14 @@ class OpenCLKernelTest {
             }
             """;
 
+    private static final String STORE_FLOAT3_KERNEL = """
+            __kernel void storeFloat3(const float3 value, __global float* out) {
+                out[0] = value.x;
+                out[1] = value.y;
+                out[2] = value.z;
+            }
+            """;
+
     @BeforeAll
     static void checkOpenCL() {
         try (var stack = MemoryStack.stackPush()) {
@@ -162,6 +170,31 @@ class OpenCLKernelTest {
 
             assertDoesNotThrow(() -> kernel.setFloatArg(1, 2.5f));
             assertDoesNotThrow(() -> kernel.setIntArg(2, 64));
+        }
+    }
+
+    /**
+     * The three components reach the kernel. setFloat3Arg throws if the driver refuses the argument, and the output
+     * starts at -1, so a kernel that did not run, or saw the components in another order, fails.
+     */
+    @Test
+    void testFloat3ArgReachesTheKernel() throws Exception {
+        assumeDevice(openCLAvailable, "OpenCL not available");
+
+        try (var kernel = OpenCLKernel.create("storeFloat3");
+             var out = OpenCLBuffer.createWithData(new float[] { -1, -1, -1 },
+                                                   OpenCLBuffer.BufferAccess.READ_WRITE)) {
+            kernel.compile(STORE_FLOAT3_KERNEL, "storeFloat3");
+
+            kernel.setFloat3Arg(0, 1.5f, 2.5f, 3.5f);
+            kernel.setBufferArg(1, out, ComputeKernel.BufferAccess.WRITE);
+            kernel.execute(1);
+            kernel.finish();
+
+            var result = new float[3];
+            out.download(result);
+
+            assertArrayEquals(new float[] { 1.5f, 2.5f, 3.5f }, result);
         }
     }
 

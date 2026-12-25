@@ -6,6 +6,7 @@ import com.hellblazer.luciferase.resource.compute.GPUBackend;
 import com.hellblazer.luciferase.resource.compute.GPUBuffer;
 import com.hellblazer.luciferase.resource.opencl.CLBuildLog;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opencl.CL10;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -284,7 +285,7 @@ public class OpenCLKernel implements ComputeKernel {
      * Set a float3 vector argument.
      *
      * <p>Passes a 3-component float vector to the kernel. Useful for
-     * scene bounds, positions, directions, etc.
+     * scene bounds, positions, directions, etc. The driver is given 16 bytes, the size of a {@code float3}.
      *
      * @param index Argument index
      * @param x     X component
@@ -296,19 +297,27 @@ public class OpenCLKernel implements ComputeKernel {
         checkNotClosed();
         checkCompiled();
 
+        try {
+            checkCLError(
+                    setFloat3(CL10::nclSetKernelArg, kernel, index, x, y, z),
+                    "Failed to set float3 argument " + index
+            );
+        } catch (KernelCompilationException e) {
+            throw new RuntimeException(e);  // Convert to unchecked for setter
+        }
+    }
+
+    /** {@code clSetKernelArg} as the driver sees it: a byte count and the address of the value. */
+    @FunctionalInterface
+    interface ArgSetter {
+        int set(long kernel, int index, long sizeInBytes, long valueAddress);
+    }
+
+    static int setFloat3(ArgSetter setter, long kernel, int index, float x, float y, float z) {
         try (var stack = stackPush()) {
-            var buffer = stack.mallocFloat(3);
-            buffer.put(0, x);
-            buffer.put(1, y);
-            buffer.put(2, z);
-            try {
-                checkCLError(
-                        clSetKernelArg(kernel, index, buffer),
-                        "Failed to set float3 argument " + index
-                );
-            } catch (KernelCompilationException e) {
-                throw new RuntimeException(e);  // Convert to unchecked for setter
-            }
+            // a float3 has the size of a float4 (OpenCL C, "Alignment of Types"): the fourth float is padding
+            var value = stack.floats(x, y, z, 0f);
+            return setter.set(kernel, index, (long) value.remaining() * Float.BYTES, memAddress(value));
         }
     }
 
